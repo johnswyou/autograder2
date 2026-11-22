@@ -1272,6 +1272,32 @@ def test_the_estimate_prices_the_second_reader_and_the_audit_by_the_class() -> N
     assert over["audit"].calls == 2 * full["audit"].calls  # then once more a part
 
 
+def test_the_map_estimate_counts_the_blank_s_page_where_the_mapper_would_see_it() -> (
+    None
+):
+    blank = [(1700, 2200)] * 2
+
+    def tokens(width: int, slide: int | None) -> float:
+        page = IngestPage(
+            number=1,
+            width_px=width,
+            height_px=2200,
+            slide_number=slide,
+            native_ppi=None,
+        )
+        student = IngestRecord(
+            student_name="A", student_key="A", source_kind="other", pages=[page]
+        )
+        found = estimate(ROLES, blank, SPEC, True, [student], 1536, "economy")
+        return found["map"].tokens_in
+
+    beside = image_tokens((1700, 2200), 1536)
+    alone = tokens(1600, None)  # a page of another size, no slide of an export
+    assert tokens(1700, None) == alone - image_tokens((1600, 2200), 1536) + 2 * beside
+    assert tokens(1600, 2) == alone + beside  # the slide an export says it is
+    assert tokens(1600, 3) == alone  # a slide the blank has no page for
+
+
 def test_an_image_costs_a_token_per_patch_once_fit_to_the_budget() -> None:
     # As the fixture's calls were billed: a letter page at 200 DPI and a slide.
     assert image_tokens((1700, 2200), 1536) == 2365

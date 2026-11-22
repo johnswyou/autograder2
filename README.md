@@ -92,6 +92,18 @@ cd ~/autograder2-practice
 
 `autograder2 run practice-set-3.pdf submissions` does steps 3 and 5 in one go, without the pause to read the key.
 
+## The student PDFs it takes
+
+Any PDF that holds one student's work is mapped, read and graded: the blank itself written or typed on, an export from a slide tool, a scan or phone photos of the printed pages, work on the student's own paper, a typed document, or a mixture of these. Two aids depend on whether a page lines up, pixel for pixel, with a page the tool already has:
+
+| A student's page | The mapper is shown the blank's page beside it | The leftover-work check |
+|---|---|---|
+| The blank's own page with work written or typed on it | Yes | Runs, in a class of any size |
+| A slide of a slide tool's export, the same picture for every student | Yes, when the export prints the slide's number beside it | Runs when the blank is the same export, or when three or more students' slides line up |
+| A scan or a photo of the printed page, the student's own paper, a typed document | No: the mapper tells the work from the print by how the page looks | Does not run; the run report counts these pages |
+
+The leftover-work check is code that flags dense writing no answer claims. The guide's sections "Step 2: grade the class" and "What the tool does not catch" say more.
+
 ## Where students' work goes
 
 Each student's pages are sent through OpenRouter to the AI models, and only to services that keep nothing of what they are sent; this is checked before the first page goes. Everything else stays in the workspace folder on your computer. The guide's section "Privacy" says what is sent and what is not.

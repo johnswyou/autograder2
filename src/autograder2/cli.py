@@ -1226,7 +1226,8 @@ def _print_estimate(
         " so blank or unreadable work costs less than this.",
         f"Images fit to {budget} px, one token per {PATCH} x {PATCH} px; a mapped"
         f" region is {READ_REGION} tokens to the reader and {GRADE_CROP} to the"
-        " grader.",
+        " grader. The mapper is taken to see the blank's page beside a student's"
+        " page that is a numbered slide of an export, or of that blank page's size.",
         "Text and output tokens per call as measured on the fixture run. Not counted:"
         " a retry, the second map call for a page found sideways, and the parse calls"
         " made again when the question numbers have a gap. Prompt caching, not counted"

@@ -1,11 +1,13 @@
-"""Work that no part claims: ink found against the class's own background
-in code, the blocks the mapper set aside, and what the report shows of both.
+"""Work that no part claims: ink found against the blank's page or the class's own
+background in code, the blocks the mapper set aside, and what the report shows of
+both.
 
 No model is called. Most classes here are small drawn slides: a printed page of dark
 rules over white, a student's response a dense zigzag of 3 px strokes."""
 
 import asyncio
 import csv
+import random
 import re
 import shutil
 import weakref
@@ -23,15 +25,18 @@ from autograder2.grade import coverage
 from autograder2.grade.coverage import (
     ASIDE,
     LEFTOVER,
+    NOT_COMPARED,
     check_class,
     set_aside_section,
+    shows,
     unclaimed_flags,
     unclaimed_lines,
 )
-from autograder2.grade.ingest import IngestSummary
+from autograder2.grade.ingest import IngestSummary, ingest
 from autograder2.grade.read import MARGIN, digest, problem_of
 from autograder2.imaging import prep
 from autograder2.prepare.key import part_hash
+from autograder2.prepare.parse import render_blank
 from autograder2.report import report as reporting
 from autograder2.report.report import code_span, write_report
 from autograder2.schemas.common import Provenance
@@ -51,6 +56,7 @@ from autograder2.schemas.submission import (
 )
 from autograder2.workspace import Workspace, read_model, write_model
 from tests.fixture_truth import (
+    ANNOTATED_SUBMISSIONS,
     FIXTURES,
     NOBODY,
     SUBMISSIONS,
@@ -134,11 +140,16 @@ def make_class(
     pages: Mapping[str, Sequence[Image.Image]],
     maps: Mapping[str, MapRecord] | None = None,
     other: Sequence[str] = (),
+    blank: Sequence[Image.Image] = (),
 ) -> tuple[Workspace, list[IngestRecord]]:
     """A workspace holding each student's ingest record, page images and map (an
-    empty one unless `maps` gives it), slide exports but for the keys in `other`."""
+    empty one unless `maps` gives it), slide exports but for the keys in `other`,
+    and the pages of `blank` as the key's."""
     workspace = Workspace(root / "ws")
     workspace.review_md.parent.mkdir(parents=True)  # where links start from
+    for n, image in enumerate(blank, 1):
+        workspace.key_page(n).parent.mkdir(parents=True, exist_ok=True)
+        image.save(workspace.key_page(n))
     students: list[IngestRecord] = []
     for key, images in pages.items():
         record = IngestRecord(
@@ -178,6 +189,13 @@ def graded(key: Key, grade: Grade) -> GradeRecord:
 
 def stored(workspace: Workspace, key: str) -> Coverage:
     return read_model(workspace.coverage_json(key), Coverage)
+
+
+def not_compared(count: int, **reasons: int) -> str:
+    """The run report's sentence for `count` pages not compared, `reasons` of them
+    counted under the named reasons."""
+    none = dict.fromkeys(("few", "rendering", "unreadable", "failed", "unchecked"), 0)
+    return NOT_COMPARED.format(count=count, log="run.log", **(none | reasons))
 
 
 def patches(workspace: Workspace, key: str, page: int = 1) -> list[list[float]]:
@@ -366,11 +384,7 @@ def test_a_page_shaded_over_more_than_a_tenth_of_its_paper_is_not_compared(
     [page] = stored(workspace, "s1").pages
     if share > 0.1:  # counted, under words true for it
         assert (page.not_compared, page.patches) == ("other rendering", [])
-        assert unclaimed_lines(workspace, students)[5].startswith(
-            "Student pages not compared: 1. On a page with fewer than three comparable"
-            " students, 0; not a Classkick page, 0; of another size than the class's"
-            " page, or differing from it over much of its paper or its print, 1;"
-        )
+        assert unclaimed_lines(workspace, students)[5] == not_compared(1, rendering=1)
     else:  # compared, and its shading is ink no region claims
         assert page.not_compared is None
         [patch] = page.patches
@@ -446,18 +460,157 @@ def test_with_fewer_than_three_comparable_students_no_page_is_compared(
     assert unclaimed_flags(workspace, students) == []
 
 
-def test_a_page_that_is_not_a_slide_export_is_not_compared(tmp_path: Path) -> None:
+def test_pages_that_line_up_are_compared_whatever_kind_of_pdf_they_came_from(
+    tmp_path: Path,
+) -> None:
     pages = {f"s{n}": [scribble(slide(), s)] for n, s in enumerate(SPOTS, 1)}
-    pages["s4"] = [scribble(slide(), SPOTS[0]), slide()]
-    workspace, students = make_class(tmp_path, pages, other=["s4"])
+    pages["s4"] = [scribble(slide(), SPOTS[0])]
+    workspace, students = make_class(tmp_path, pages, other=["s3", "s4"])
 
     check_class(workspace, students)
 
-    assert [p.not_compared for p in stored(workspace, "s4").pages] == [
-        "not classkick",
-        "not classkick",
-    ]
-    assert all(len(patches(workspace, f"s{n}")) == 1 for n in (1, 2, 3))
+    for key, spot in zip(pages, [*SPOTS, SPOTS[0]], strict=True):
+        [page] = stored(workspace, key).pages
+        assert page.not_compared is None
+        [patch] = page.patches
+        assert holds(patch, spot)
+
+
+def test_a_check_stored_under_the_retired_reason_still_loads() -> None:
+    old = {"number": 1, "not_compared": "not classkick", "patches": []}
+    stored_before = Coverage.model_validate({"map_digest": "d", "pages": [old]})
+
+    assert stored_before.pages[0].not_compared == "other rendering"
+
+
+# --- the blank's own page ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("count", [1, 2, 4])
+def test_a_page_that_is_the_blank_s_page_is_compared_with_it_in_a_class_of_any_size(
+    tmp_path: Path, count: int
+) -> None:
+    pages = {f"s{n}": [scribble(slide(), SPOTS[n % 3])] for n in range(count)}
+    workspace, students = make_class(tmp_path, pages, blank=[slide()])
+
+    check_class(workspace, students)
+
+    for n, key in enumerate(pages):
+        [page] = stored(workspace, key).pages
+        assert page.not_compared is None
+        [patch] = page.patches
+        assert holds(patch, SPOTS[n % 3])
+    assert unclaimed_lines(workspace, students)[3].startswith(
+        f"Student pages compared with the blank's page or with their class's own"
+        f" background: {count} of {count}."
+    )
+
+
+def test_two_students_writing_at_one_place_on_the_blank_s_page_are_both_found(
+    tmp_path: Path,
+) -> None:
+    pages = {f"s{n}": [scribble(slide(), SPOTS[0])] for n in range(5)}
+    workspace, students = make_class(tmp_path, pages, blank=[slide()])
+
+    check_class(workspace, students)
+
+    for key in pages:
+        [patch] = patches(workspace, key)
+        assert holds(patch, SPOTS[0])
+
+
+def test_scans_of_the_blank_s_size_are_another_rendering_however_many_there_are(
+    tmp_path: Path,
+) -> None:
+    # Each the printed page moved a little, as a scanner leaves it: clean white
+    # paper, so nothing but the print's place tells it from the blank's page.
+    pages = {
+        f"s{n}": [scribble(moved(dense_print(), n), SPOTS[n % 3])] for n in range(1, 6)
+    }
+    pages["s6"] = [photo()]
+    maps = {key: mapped(("Q1", SPOTS[n % 3])) for n, key in enumerate(pages, 1)}
+    workspace, students = make_class(tmp_path, pages, maps, blank=[dense_print()])
+
+    check_class(workspace, students)
+
+    for key in pages:
+        [page] = stored(workspace, key).pages
+        assert (page.not_compared, page.patches) == ("other rendering", [])
+    assert unclaimed_flags(workspace, students) == []
+    assert unclaimed_lines(workspace, students)[5] == not_compared(6, rendering=6)
+
+
+def test_a_page_of_the_blank_s_size_is_judged_by_the_blank_and_the_rest_by_the_class(
+    tmp_path: Path,
+) -> None:
+    tall = Image.new("RGB", (W, H + 40), "white")  # the blank, at another size
+    tall.paste(slide())
+    on_blank = scribble(tall, SPOTS[0])
+    pages = {f"s{n}": [scribble(slide(), s)] for n, s in enumerate(SPOTS, 1)}
+    pages |= {"s4": [on_blank], "s5": [moved(on_blank, 3)]}
+    workspace, students = make_class(tmp_path, pages, blank=[tall])
+
+    check_class(workspace, students)
+
+    for n, spot in enumerate(SPOTS, 1):  # the class's own background
+        [patch] = patches(workspace, f"s{n}")
+        assert holds(patch, spot)
+    [page] = stored(workspace, "s4").pages  # the blank
+    assert page.not_compared is None and len(page.patches) == 1
+    assert stored(workspace, "s5").pages[0].not_compared == "other rendering"
+
+
+def words(seed: int, across: int = 0, down: int = 0) -> Image.Image:
+    """A page of sparse print, short bars as words are, moved by (across, down)."""
+    image = Image.new("RGB", (W, H), "white")
+    draw, rng = ImageDraw.Draw(image), random.Random(seed)
+    for _ in range(40):
+        x, y = rng.randrange(20, W - 100), rng.randrange(20, H - 40)
+        draw.rectangle((x + across, y + down, x + across + 60, y + down + 8), PRINT)
+    return image
+
+
+@pytest.mark.parametrize("count", [3, 6])
+def test_pages_each_a_pixel_from_the_next_are_other_renderings_of_one_another(
+    tmp_path: Path, count: int
+) -> None:
+    # No page is lighter than the print they share, which is the middle of each
+    # word: the pages are dark beside it, along one edge or another, and with
+    # those left out too few are left to compare.
+    pages = {f"s{n}": [scribble(words(7, n, n), SPOTS[n % 3])] for n in range(count)}
+    maps = {key: mapped(("Q1", SPOTS[n % 3])) for n, key in enumerate(pages)}
+    workspace, students = make_class(tmp_path, pages, maps)
+
+    check_class(workspace, students)
+
+    found = [stored(workspace, key).pages[0] for key in pages]
+    assert {p.not_compared for p in found} <= {"other rendering", "few comparable"}
+    assert [p.not_compared for p in found].count("other rendering") >= count - 1
+    assert not any(p.patches for p in found)
+
+
+def test_pages_whose_background_shows_none_of_the_blank_s_print_are_not_compared(
+    tmp_path: Path,
+) -> None:
+    # Nine scans of one printed page, each moved its own way: no two prints agree,
+    # so the class's background is bare paper and each page's print would be ink.
+    scans = {f"s{n}": [words(7, 11 * n, 13 * n)] for n in range(9)}
+    blank = words(7).resize((W // 2, H // 2))  # the same page drawn at another size
+    alone, pupils = make_class(tmp_path / "alone", scans)
+    check_class(alone, pupils)
+    workspace, students = make_class(tmp_path / "blank", scans, blank=[blank])
+    check_class(workspace, students)
+    same = {f"s{n}": [scribble(words(7), SPOTS[n % 3])] for n in range(9)}
+    lined_up, others = make_class(tmp_path / "same", same, blank=[blank])
+    check_class(lined_up, others)
+
+    # With no blank page to say what is printed, the print is taken for ink.
+    assert all(patches(alone, key) for key in scans)
+    for key in scans:
+        [page] = stored(workspace, key).pages
+        assert (page.not_compared, page.patches) == ("other rendering", [])
+    assert unclaimed_flags(workspace, students) == []
+    assert all(stored(lined_up, key).pages[0].not_compared is None for key in same)
 
 
 # --- covered and left over -----------------------------------------------------------
@@ -676,14 +829,7 @@ def test_a_page_that_cannot_be_read_or_is_not_its_recorded_size_is_not_compared(
     assert workspace.aside_png("s5", 1).exists()  # cut from the page as it is
     lines = set_aside_section(workspace, students).splitlines()
     assert f"- `Student s2` (`s2`), page 1: `a note` {coverage.NO_IMAGE}." in lines
-    assert unclaimed_lines(workspace, students)[5] == (
-        "Student pages not compared: 2. On a page with fewer than three comparable"
-        " students, 0; not a Classkick page, 0; of another size than the class's"
-        " page, or differing from it over much of its paper or its print, 0; an"
-        " image that cannot be read at the size ingest recorded, 2; the check"
-        " failed, its traceback in run.log, 0; not checked, with no map or a map"
-        " changed since the check, 0."
-    )
+    assert unclaimed_lines(workspace, students)[5] == not_compared(2, unreadable=2)
 
 
 def test_when_the_check_fails_it_keeps_nothing_and_the_run_report_says_so(
@@ -712,14 +858,7 @@ def test_when_the_check_fails_it_keeps_nothing_and_the_run_report_says_so(
     assert log.split("\n")[0].split()[2:] == ["coverage"]
     assert "RuntimeError: the check broke" in log
     assert unclaimed_flags(workspace, students) == []
-    assert unclaimed_lines(workspace, students)[5] == (
-        "Student pages not compared: 6. On a page with fewer than three comparable"
-        " students, 0; not a Classkick page, 0; of another size than the class's"
-        " page, or differing from it over much of its paper or its print, 0; an"
-        " image that cannot be read at the size ingest recorded, 0; the check"
-        " failed, its traceback in run.log, 6; not checked, with no map or a map"
-        " changed since the check, 0."
-    )
+    assert unclaimed_lines(workspace, students)[5] == not_compared(6, failed=6)
 
 
 def test_no_more_than_two_page_images_are_held_at_once_whatever_the_class_size(
@@ -742,16 +881,22 @@ def test_no_more_than_two_page_images_are_held_at_once_whatever_the_class_size(
         return image
 
     peaks = []
-    for count in (3, 12):
-        pages = {f"s{n}": [scribble(slide(), SPOTS[n % 3])] for n in range(count)}
-        workspace, students = make_class(tmp_path / str(count), pages)
-        peak = 0
-        with monkeypatch.context() as patch:
-            patch.setattr(Image, "open", counted)
-            check_class(workspace, students)
-        peaks.append(peak)
+    small = slide().resize((W // 2, H // 2))  # a blank the class's pages are not
+    for blank in ([], [slide()], [small]):
+        for count in (3, 12):
+            pages = {f"s{n}": [scribble(slide(), SPOTS[n % 3])] for n in range(count)}
+            root = tmp_path / f"{len(peaks)}"
+            workspace, students = make_class(root, pages, blank=blank)
+            peak = 0
+            with monkeypatch.context() as patch:
+                patch.setattr(Image, "open", counted)
+                check_class(workspace, students)
+            assert all(len(patches(workspace, key)) == 1 for key in pages)
+            peaks.append(peak)
 
-    assert peaks[0] == peaks[1] <= 2
+    assert peaks[0] == peaks[1] <= 2  # no blank: a page beside the background
+    assert peaks[2] == peaks[3] <= 2  # the blank's own pages: one beside the blank
+    assert peaks[4] == peaks[5] <= 2  # a blank of another size is let go first
 
 
 # --- set-aside blocks and what the report shows ---------------------------------------
@@ -954,38 +1099,32 @@ def test_the_run_report_says_how_many_pages_were_compared_and_why_not(
         "",
         "## Work no part claims",
         "",
-        "Student pages compared with their class's own background: 6 of 6. Students"
-        " with dense ink that no region of their map claims (`unclaimed_work`): 3.",
+        "Student pages compared with the blank's page or with their class's own"
+        " background: 6 of 6. Students with dense ink that no region of their map"
+        " claims (`unclaimed_work`): 3.",
         "",
         "Student pages not compared: 0. On a page with fewer than three comparable"
-        " students, 0; not a Classkick page, 0; of another size than the"
-        " class's page, or differing from it over much of its paper or its print,"
-        " 0; an image that cannot be read at the size ingest recorded, 0; the"
-        " check failed, its traceback in run.log, 0; not checked, with no map or a"
-        " map changed since the check, 0.",
+        " students, and not the blank's own page, 0; lining up with neither the"
+        " blank's page nor the class's, as a scan, a photograph, a student's own"
+        " paper or a page of another size does not, or differing from it over much"
+        " of its paper or its print, 0; an image that cannot be read at the size"
+        " ingest recorded, 0; the check failed, its traceback in run.log, 0; not"
+        " checked, with no map or a map changed since the check, 0.",
         "",
     ]
     assert said(part, students)[3:6] == [
-        "Student pages compared with their class's own background: 7 of 9. Students"
-        " with dense ink that no region of their map claims (`unclaimed_work`): 3.",
+        "Student pages compared with the blank's page or with their class's own"
+        " background: 8 of 9. Students with dense ink that no region of their map"
+        " claims (`unclaimed_work`): 3.",
         "",
-        "Student pages not compared: 2. On a page with fewer than three comparable"
-        " students, 0; not a Classkick page, 1; of another size than the"
-        " class's page, or differing from it over much of its paper or its print,"
-        " 1; an image that cannot be read at the size ingest recorded, 0; the"
-        " check failed, its traceback in run.log, 0; not checked, with no map or a"
-        " map changed since the check, 0.",
+        not_compared(1, rendering=1),
     ]
     assert said(two, pair)[3:6] == [
-        "Student pages compared with their class's own background: 0 of 4. Students"
-        " with dense ink that no region of their map claims (`unclaimed_work`): 0.",
+        "Student pages compared with the blank's page or with their class's own"
+        " background: 0 of 4. Students with dense ink that no region of their map"
+        " claims (`unclaimed_work`): 0.",
         "",
-        "Student pages not compared: 4. On a page with fewer than three comparable"
-        " students, 4; not a Classkick page, 0; of another size than the"
-        " class's page, or differing from it over much of its paper or its print,"
-        " 0; an image that cannot be read at the size ingest recorded, 0; the"
-        " check failed, its traceback in run.log, 0; not checked, with no map or a"
-        " map changed since the check, 0.",
+        not_compared(4, few=4),
     ]
 
 
@@ -1060,6 +1199,108 @@ def test_a_response_in_a_corner_of_another_problem_s_page_missing_from_the_map_i
         )
         == 1
     )
+
+
+def test_the_scan_among_the_fixture_s_slide_exports_is_another_rendering(
+    fixture_workspace: tuple[Workspace, IngestSummary], tmp_path: Path
+) -> None:
+    shared, summary = fixture_workspace
+    workspace = Workspace(tmp_path / "ws")
+    pages = shared.key_page(1).parent  # the blank's pages
+    shutil.copytree(pages, workspace.key_page(1).parent)
+    names = {s.student_name: s for s in summary.students}
+    scan = ""
+    for pdf in SUBMISSIONS:
+        truth = truth_of(pdf)
+        key = names[truth.student_name].student_key
+        shutil.copytree(shared.student_dir(key), workspace.student_dir(key))
+        write_model(workspace.map_json(key), map_of(truth))
+        if truth.layout_class == "not-classkick":
+            scan = key
+
+    check_class(workspace, summary.students)
+
+    # A scan of the printed pages, of the blank's size, among ten slide exports.
+    assert [p.not_compared for p in stored(workspace, scan).pages] == [
+        "other rendering"
+    ] * 3
+    checked = [
+        p for s in summary.students for p in stored(workspace, s.student_key).pages
+    ]
+    assert sum(p.not_compared is None for p in checked) == 28
+    assert not any(p.patches for p in checked)
+
+
+# --- the class that wrote on the blank's own pages -----------------------------------
+
+
+@pytest.fixture
+def on_blank(tmp_path: Path) -> tuple[Workspace, list[IngestRecord], list[MapRecord]]:
+    """The two students whose PDFs are the blank's own pages with their work on
+    them, ingested beside the blank, each with the true map of their work."""
+    workspace = Workspace(tmp_path / "ws")
+    workspace.review_md.parent.mkdir(parents=True)
+    workspace.blank_pdf.parent.mkdir(parents=True)
+    shutil.copyfile(FIXTURES / "blank.pdf", workspace.blank_pdf)
+    render_blank(workspace)
+    students = ingest(ANNOTATED_SUBMISSIONS[0].parent, workspace).students
+    maps = [map_of(truth_of(pdf)) for pdf in ANNOTATED_SUBMISSIONS]  # in name order
+    for student, record in zip(students, maps, strict=True):
+        write_model(workspace.map_json(student.student_key), record)
+    return workspace, students, maps
+
+
+def test_two_students_on_the_blank_s_own_pages_are_compared_and_nothing_is_left(
+    on_blank: tuple[Workspace, list[IngestRecord], list[MapRecord]],
+) -> None:
+    workspace, students, _ = on_blank
+    for student, pdf in zip(students, ANNOTATED_SUBMISSIONS, strict=True):
+        truth = truth_of(pdf)  # no slide export: a PDF like any other
+        assert (student.student_name, student.source_kind) == (
+            truth.student_name,
+            "other",
+        )
+        assert student.pages == truth.pages
+
+    check_class(workspace, students)
+
+    for student in students:
+        for page in stored(workspace, student.student_key).pages:
+            assert (page.not_compared, page.patches) == (None, [])
+            with (
+                Image.open(
+                    workspace.student_page(student.student_key, page.number)
+                ) as own,
+                Image.open(workspace.key_page(page.number)) as blank,
+            ):
+                assert shows(own, blank)  # so the mapper is shown the blank's page
+    assert unclaimed_flags(workspace, students) == []
+
+
+def test_each_response_left_out_of_a_map_on_the_blank_s_own_pages_is_found(
+    on_blank: tuple[Workspace, list[IngestRecord], list[MapRecord]],
+) -> None:
+    workspace, students, maps = on_blank
+    found = left_out = 0
+    for at in range(max(len(m.map.entries) for m in maps)):
+        gone: dict[str, MapEntry] = {}
+        for student, full in zip(students, maps, strict=True):
+            entries = list(full.map.entries)
+            if at < len(entries):
+                gone[student.student_key] = entries.pop(at)
+            less = full.map.model_copy(update={"entries": entries})
+            short = full.model_copy(update={"map": less})
+            write_model(workspace.map_json(student.student_key), short)
+        check_class(workspace, students)
+        for key, entry in gone.items():
+            left_out += 1
+            x0, y0, x1, y1 = entry.box
+            found += any(
+                min(x1, p[2]) > max(x0, p[0]) and min(y1, p[3]) > max(y0, p[1])
+                for p in patches(workspace, key, entry.page)
+            )
+
+    assert (found, left_out) == (18, 18)
 
 
 # --- in a run ------------------------------------------------------------------------

@@ -15,6 +15,7 @@ from PIL import Image
 from pydantic import BaseModel, PositiveInt, TypeAdapter, ValidationError
 
 from autograder2 import prompts
+from autograder2.grade.coverage import shows
 from autograder2.imaging import prep
 from autograder2.llm.client import Gateway, ask_checked, finish_all
 from autograder2.llm.client import Part as Content
@@ -122,6 +123,7 @@ async def map_student(
     session = f"{workspace.root.name}:map"
     fields = {"id", "label", "response_type", "home_page", "prompt"}
     outline = json.dumps({"parts": [p.model_dump(include=fields) for p in spec.parts]})
+    slides = {p.number: p.slide_number for p in record.pages}
 
     async def ask[T: BaseModel](
         prompt: tuple[str, str], items: Sequence[Content], response_model: type[T]
@@ -142,14 +144,16 @@ async def map_student(
 
     async def take(number: int) -> PageInventory:
         image = _open(workspace.student_page(student, number))
-        blank = workspace.key_page(number)
-        # On a slide export page k is blank page k, so the model is shown that page
-        # before the student touched it.
-        before = (
-            [prep.reduced_png(_open(blank), image_budget)]
-            if record.source_kind == "classkick" and blank.exists()
-            else []
-        )
+        # The model is shown the page of the blank that this page is, as it was
+        # before the student touched it, where that is known: the slide an export
+        # says the page is, or the blank's own page with the work added.
+        slide = slides[number]
+        blank = workspace.key_page(slide or number)
+        before: list[bytes] = []
+        if blank.exists():
+            untouched = _open(blank)
+            if slide or shows(image, untouched):
+                before = [prep.reduced_png(untouched, image_budget)]
 
         async def look(turns: int) -> Inventory:
             shown = prep.reduced_png(prep.rotate(image, turns), image_budget)

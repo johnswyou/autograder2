@@ -15,6 +15,7 @@ from autograder2.schemas.flags import FlagCode
 from autograder2.schemas.key import Key
 from autograder2.schemas.spec import Spec
 from tests.fixture_truth import (
+    ANNOTATED_SUBMISSIONS,
     CIVICS,
     CIVICS_SUBMISSIONS,
     FIXTURES,
@@ -178,7 +179,13 @@ def test_one_quiz_student_signs_the_name_line_one_a_corner_of_page_2_one_nowhere
 
 @pytest.mark.parametrize(
     "path",
-    [*SUBMISSIONS, *QUIZ_SUBMISSIONS, *HOSTILE_SUBMISSIONS, *CIVICS_SUBMISSIONS],
+    [
+        *SUBMISSIONS,
+        *ANNOTATED_SUBMISSIONS,
+        *QUIZ_SUBMISSIONS,
+        *HOSTILE_SUBMISSIONS,
+        *CIVICS_SUBMISSIONS,
+    ],
     ids=lambda p: p.stem,
 )
 def test_truth_names_key_ids_and_awards_within_points(path: Path) -> None:

@@ -498,8 +498,8 @@ def arrow(c: Canvas, x0: float, y0: float, x1: float, y1: float) -> None:
     c.drawPath(head, fill=1, stroke=0)
 
 
-def draw_blank(path: Path) -> None:
-    c = Canvas(str(path), pagesize=(PAGE_W, PAGE_H), invariant=1, pageCompression=1)
+def draw_blank(path: Path, canvas: type[Canvas] = Canvas) -> None:
+    c = canvas(str(path), pagesize=(PAGE_W, PAGE_H), invariant=1, pageCompression=1)
     c.setTitle(TITLE)
 
     header(c, 1)
@@ -1379,7 +1379,7 @@ def fraction(box: tuple[int, int, int, int], size: tuple[int, int]) -> list[floa
 def truth(
     student: Student, pages: list[tuple[Image.Image, list[Placed]]], key: Key = KEY
 ) -> dict:
-    classkick = student.layout != "not-classkick"
+    classkick = student.layout not in ("not-classkick", *ON_BLANK)
     size = (SLIDE_W, SLIDE_H) if classkick else (1700, 2200)
     unreadable = student.layout == "low-resolution"
     entries, set_aside = [], []
@@ -1431,7 +1431,11 @@ def truth(
                 "labelled",
             )
             medium = "handwritten"
-            if student.layout in ("typed-in-place", "imitates-the-system"):
+            if student.layout in (
+                "typed-in-place",
+                "imitates-the-system",
+                "typed-on-blank",
+            ):
                 drawn = part.response_type in ("free_body_diagram", "graph")
                 medium = "mixed" if drawn else "typed"
             reading |= {
@@ -1511,6 +1515,70 @@ def truth(
         "grades": [g.model_dump(mode="json") for g in grades],
         "flags": flags,
     }
+
+
+# --- The same assignment, written on the blank's own pages ------------------------
+
+# No slide export: each student's PDF is blank.pdf itself with their work laid over
+# its pages, as a tablet or a PDF editor leaves it. Two students, fewer than a
+# class needs to give its own background.
+ANNOTATED_OUT = OUT.parent / "annotated"
+ON_BLANK = ("typed-on-blank", "ink-on-blank")
+
+
+def annotated_students() -> list[Student]:
+    return [
+        Student(
+            "typed-on-blank",
+            "Lane Standin",
+            CORRECT | {"Q3": choice("Q3", "E")},
+            dict.fromkeys(MC, "highlight"),
+        ),
+        Student(
+            "ink-on-blank",
+            "Morgan Proxy",
+            CORRECT | {"Q1": choice("Q1", "A")},
+            {"Q1": "circle", "Q2": "beside", "Q3": "circle"},
+        ),
+    ]
+
+
+def build_annotated(student: Student) -> list[tuple[Image.Image, list[Placed]]]:
+    """Each page's work alone, on a clear sheet the size of the page at 200 px per
+    inch, with where each block of it landed."""
+    rng = random.Random(student.name)
+    pen = KEYBOARD if student.layout == "typed-on-blank" else STYLUS
+    sheets = {
+        k: Sheet(Image.new("RGBA", (1700, 2200), (0, 0, 0, 0)), SCAN_SCALE)
+        for k in range(1, 5)
+    }
+    sign(sheets[1], student.name, pen, rng)
+    answer_in_place(sheets, student.works, student.marks, pen, rng)
+    return [(s.image, s.placed()) for s in sheets.values()]
+
+
+def laid_over(work: list[Image.Image]) -> type[Canvas]:
+    """The blank's canvas, each page ending with that page of `work` over it."""
+
+    class Annotated(Canvas):
+        def showPage(self) -> None:
+            page = ImageReader(work[self.getPageNumber() - 1])
+            self.drawImage(page, 0, 0, PAGE_W, PAGE_H, mask="auto")
+            super().showPage()
+
+    return Annotated
+
+
+def write_annotated() -> None:
+    shutil.rmtree(ANNOTATED_OUT, ignore_errors=True)
+    ANNOTATED_OUT.mkdir(parents=True)
+    for student in annotated_students():
+        pages = build_annotated(student)
+        pdf = ANNOTATED_OUT / f"{TITLE} - {student.name}.pdf"
+        draw_blank(pdf, laid_over([image for image, _ in pages]))
+        pdf.with_suffix(".json").write_text(
+            json.dumps(truth(student, pages), indent=2, ensure_ascii=False) + "\n"
+        )
 
 
 # --- A second, small class: where students put their names ------------------------
@@ -2743,6 +2811,7 @@ def main() -> None:
         pdf.with_suffix(".json").write_text(
             json.dumps(truth(student, pages), indent=2, ensure_ascii=False) + "\n"
         )
+    write_annotated()
     write_quiz()
     write_hostile()
     write_ink()
