@@ -163,7 +163,7 @@ def workspace_with(
     root: Path,
     pages: list[Image.Image],
     blank: list[Image.Image] = [],  # noqa: B006 (never changed)
-    kind: Literal["classkick", "other"] = "classkick",
+    kind: Literal["slide_export", "other"] = "slide_export",
 ) -> Workspace:
     """A workspace holding the blank's page images and one ingested student."""
     workspace = Workspace(root / "ws")
@@ -184,7 +184,7 @@ def workspace_with(
                 number=number,
                 width_px=image.width,
                 height_px=image.height,
-                slide_number=number if kind == "classkick" else None,
+                slide_number=number if kind == "slide_export" else None,
                 native_ppi=None,
             )
             for number, image in enumerate(pages, 1)
@@ -678,12 +678,12 @@ def test_every_page_finishes_before_one_page_s_error_is_raised(tmp_path: Path) -
 
 @pytest.mark.parametrize(
     ("kind", "blank_pages", "images"),
-    [("classkick", 1, {100: 2, 120: 1}), ("other", 2, {100: 1, 120: 1})],
+    [("slide_export", 1, {100: 2, 120: 1}), ("other", 2, {100: 1, 120: 1})],
     ids=["slide export, blank of one page", "other PDF, not the blank's pages"],
 )
 def test_a_page_gets_the_untouched_blank_page_where_an_export_says_which_slide_it_is(
     tmp_path: Path,
-    kind: Literal["classkick", "other"],
+    kind: Literal["slide_export", "other"],
     blank_pages: int,
     images: dict[int, int],
 ) -> None:
@@ -695,7 +695,7 @@ def test_a_page_gets_the_untouched_blank_page_where_an_export_says_which_slide_i
 
     sent = {r["images"][0].width: r["images"] for r in mapper.of("Inventory")}
     assert {width: len(shown) for width, shown in sent.items()} == images
-    if kind == "classkick":
+    if kind == "slide_export":
         assert sent[100][1].size == blank[0].size
 
 

@@ -20,10 +20,15 @@ class IngestPage(Schema):
     native_ppi: PositiveFloat | None
 
 
+# A record stored before the kind was renamed calls a slide export "classkick".
+def _kind(value: object) -> object:
+    return "slide_export" if value == "classkick" else value
+
+
 class IngestRecord(Schema):
     student_name: str
     student_key: StudentKey
-    source_kind: Literal["classkick", "other"]
+    source_kind: Annotated[Literal["slide_export", "other"], BeforeValidator(_kind)]
     pages: list[IngestPage]
 
 

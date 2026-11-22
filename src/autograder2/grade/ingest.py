@@ -21,9 +21,9 @@ from pydantic import TypeAdapter, ValidationError
 from autograder2.imaging.render import (
     Sidebar,
     SourceKind,
-    classkick_sidebars,
     open_pdf,
     render_page,
+    slide_export_sidebars,
 )
 from autograder2.schemas.common import Schema, StudentKey
 from autograder2.schemas.submission import IngestPage, IngestRecord
@@ -68,7 +68,7 @@ def ingest(
 ) -> IngestSummary:
     """Ingest every PDF in the folder or ZIP `source`, one student each.
 
-    A student's name is the sidebar's `Student:` line on a Classkick export, else
+    A student's name is the sidebar's `Student:` line on a slide export, else
     the file name after its last " - ", else the file stem. With a roster CSV
     (names in the first column), a name that matches a roster name ignoring case
     and spacing takes the roster's spelling. Of two files for one student the most
@@ -88,7 +88,7 @@ def ingest(
     for file, data, modified in files:
         try:
             pdf = open_pdf(data)
-            sidebars = classkick_sidebars(pdf)
+            sidebars = slide_export_sidebars(pdf)
         except Exception as error:  # a hostile PDF fails its own student, not the run
             failed.append(_failure(file, error))
             continue
@@ -97,7 +97,7 @@ def ingest(
             continue
         given = _name(file, sidebars)
         name = spelling.get(fold(given), given)
-        kind: SourceKind = "classkick" if sidebars else "other"
+        kind: SourceKind = "slide_export" if sidebars else "other"
         submission = _Submission(file, data, modified, pdf, kind, given, name)
         groups.setdefault(fold(name), []).append(submission)
 

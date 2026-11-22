@@ -15,16 +15,16 @@ from autograder2.imaging.prep import crop
 from autograder2.imaging.render import (
     DPI,
     MAX_EDGE,
-    classkick_sidebars,
     open_pdf,
     render_page,
     render_region,
     sidebar,
+    slide_export_sidebars,
 )
 from tests.fixture_truth import FIXTURES
 
 BLANK = FIXTURES / "blank.pdf"
-BLANK_CLASSKICK = FIXTURES / "blank_classkick.pdf"
+BLANK_SLIDE_EXPORT = FIXTURES / "blank_slide_export.pdf"
 
 
 def edges(image: Image.Image) -> float:
@@ -35,7 +35,7 @@ def edges(image: Image.Image) -> float:
 def test_the_vector_blank_renders_at_200_dpi_with_its_text_layer() -> None:
     pdf = pdfium.PdfDocument(BLANK)
 
-    assert classkick_sidebars(pdf) is None
+    assert slide_export_sidebars(pdf) is None
     for page in pdf:
         rendered = render_page(page, "other")
         width, height = (round(side * DPI / 72) for side in page.get_size())
@@ -49,17 +49,17 @@ def test_the_vector_blank_renders_at_200_dpi_with_its_text_layer() -> None:
         assert "".join(spans.split()) == "".join(page_text.split())
 
 
-def test_the_classkick_blank_renders_its_slides_and_sidebars() -> None:
-    pdf = pdfium.PdfDocument(BLANK_CLASSKICK)
+def test_the_slide_export_blank_renders_its_slides_and_sidebars() -> None:
+    pdf = pdfium.PdfDocument(BLANK_SLIDE_EXPORT)
 
-    sidebars = classkick_sidebars(pdf)
+    sidebars = slide_export_sidebars(pdf)
 
     assert sidebars is not None
     assert [s.slide_number for s in sidebars] == list(range(1, len(pdf) + 1))
     assert {s.slide_count for s in sidebars} == {len(pdf)}
     assert all(s.student_name is None and s.assignment_title for s in sidebars)
     for page in pdf:
-        rendered = render_page(page, "classkick")
+        rendered = render_page(page, "slide_export")
         [slide] = page.get_objects(filter=[pdfium_c.FPDF_PAGEOBJ_IMAGE])
         assert isinstance(slide, pdfium.PdfImage)
         width, height = slide.get_px_size()
@@ -105,16 +105,14 @@ def test_a_region_rendered_at_three_times_is_sharper_than_the_page_enlarged() ->
     assert edges(region.image) > 1.5 * edges(enlarged)
 
 
-def test_a_classkick_region_is_cropped_from_the_slide_and_enlarged_at_most_twice() -> (
-    None
-):
-    page = pdfium.PdfDocument(BLANK_CLASSKICK)[0]
-    slide = render_page(page, "classkick").image
+def test_a_slide_region_is_cropped_from_the_slide_and_enlarged_at_most_twice() -> None:
+    page = pdfium.PdfDocument(BLANK_SLIDE_EXPORT)[0]
+    slide = render_page(page, "slide_export").image
     box = [0.1, 0.1, 0.4, 0.2]
     part, used = crop(slide, box)
 
-    native = render_region(page, "classkick", box, max(part.size))
-    capped = render_region(page, "classkick", box, 5 * max(part.size))
+    native = render_region(page, "slide_export", box, max(part.size))
+    capped = render_region(page, "slide_export", box, 5 * max(part.size))
 
     assert native.scale == 1.0
     assert native.image.tobytes() == part.tobytes()
@@ -123,8 +121,8 @@ def test_a_classkick_region_is_cropped_from_the_slide_and_enlarged_at_most_twice
     assert capped.image.size == (2 * part.width, 2 * part.height)
 
 
-def test_a_classkick_export_with_anything_added_to_a_page_is_other() -> None:
-    pdf = pdfium.PdfDocument(BLANK_CLASSKICK)
+def test_a_slide_export_with_anything_added_to_a_page_is_other() -> None:
+    pdf = pdfium.PdfDocument(BLANK_SLIDE_EXPORT)
     pasted, annotated, untouched = pdf[0], pdf[1], pdf[2]
     photo = pdfium.PdfImage.new(pdf)
     photo.set_bitmap(pdfium.PdfBitmap.from_pil(Image.new("RGB", (50, 50), "gray")))
@@ -137,10 +135,10 @@ def test_a_classkick_export_with_anything_added_to_a_page_is_other() -> None:
     assert sidebar(pasted) is None
     assert sidebar(annotated) is None
     assert sidebar(untouched) is not None
-    assert classkick_sidebars(pdf) is None
+    assert slide_export_sidebars(pdf) is None
     rendered = render_page(pasted, "other")
     assert rendered.image.size == tuple(round(s * DPI / 72) for s in pasted.get_size())
-    slide = render_page(untouched, "classkick").native_ppi  # the larger image's
+    slide = render_page(untouched, "slide_export").native_ppi  # the larger image's
     assert rendered.native_ppi == pytest.approx(slide)
 
 

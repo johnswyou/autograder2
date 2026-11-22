@@ -355,7 +355,7 @@ def grade_cost(model: ModelInfo, spec: Spec, calls: float) -> Decimal:
 def blank_sizes(blank: Path) -> list[tuple[int, int]]:
     """The size of each page image of `blank`, rendered as `parse` renders it."""
     with render.open_pdf(blank) as pdf:
-        kind = "classkick" if render.classkick_sidebars(pdf) else "other"
+        kind = "slide_export" if render.slide_export_sidebars(pdf) else "other"
         return [render.render_page(page, kind).image.size for page in pdf]
 
 

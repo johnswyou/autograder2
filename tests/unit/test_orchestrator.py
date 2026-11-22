@@ -1178,7 +1178,7 @@ def test_the_shape_per_page_is_the_fixture_assignment_s() -> None:
         for n in range(1, pages + 1)
     ]
     student = IngestRecord(
-        student_name="A", student_key="A", source_kind="classkick", pages=slides
+        student_name="A", student_key="A", source_kind="slide_export", pages=slides
     )
     models = {
         **ROLES,
@@ -1200,7 +1200,7 @@ def test_regrade_s_dry_run_prices_a_grade_request_as_the_estimate_does() -> None
         for n in range(1, 5)
     ]
     student = IngestRecord(
-        student_name="A", student_key="A", source_kind="classkick", pages=slides
+        student_name="A", student_key="A", source_kind="slide_export", pages=slides
     )
     blank = [(1700, 2200)] * 4
 
@@ -1252,7 +1252,7 @@ def test_the_estimate_prices_the_second_reader_and_the_audit_by_the_class() -> N
             IngestRecord(
                 student_name=f"S{n}",
                 student_key=f"S{n}",
-                source_kind="classkick",
+                source_kind="slide_export",
                 pages=slides,
             )
             for n in range(size)

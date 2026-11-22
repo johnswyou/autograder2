@@ -1,10 +1,10 @@
 """Page images and regions of a PDF, for a blank assignment or a submission.
 
-A Classkick export is recognised by its structure: each page
-holds the sidebar text and one image at the slide box, and nothing else. Its working
-image is that slide image at native size, composited over white. Any other PDF is
-rendered at 200 DPI, reduced where needed to a longest edge of 4096 pixels. A PDF
-that matches on some pages only is `other`.
+A slide export, the PDF a slide tool prints with one slide to a page, is recognised
+by its structure: each page holds the sidebar text and one image at the slide box,
+and nothing else. Its working image is that slide image at native size, composited
+over white. Any other PDF is rendered at 200 DPI, reduced where needed to a longest
+edge of 4096 pixels. A PDF that matches on some pages only is `other`.
 
 Boxes are [x0, y0, x1, y1] in fractions of the page image, from its top-left.
 """
@@ -27,13 +27,17 @@ from PIL import Image
 
 from autograder2.imaging.prep import crop
 
-type SourceKind = Literal["classkick", "other"]
+type SourceKind = Literal["slide_export", "other"]
 
 DPI = 200
 MAX_EDGE = 4096  # pixels, the longest edge of an `other` page's working image
-# Where the slide sits on a Classkick page, in points: left, bottom, right, top.
+# Where the slide sits on a slide export's page, in points: left, bottom, right,
+# top.
 SLIDE_BOX = (200.0, 8.88, 591.56, 792.0)
 SIDEBAR_X = 15.0  # where every sidebar line starts, in points
+# The line at the foot of every sidebar, as the one slide tool whose export was
+# measured prints it: no other tool's layout is recognised.
+SIDEBAR_FOOT = "Printed from Classkick"
 TOLERANCE = 1.0  # points
 MAX_ENLARGEMENT = 2.0  # past native resolution
 # How many path or visible text objects wholly inside a region make it hold ink drawn
@@ -63,20 +67,21 @@ class TextSpan:
 class Page:
     image: Image.Image  # RGB
     # Pixels of `image` per inch of the PDF page: 200, or less on a page so large
-    # that 200 would pass MAX_EDGE. None on a Classkick page, whose image is the
+    # that 200 would pass MAX_EDGE. None on a slide export's page, whose image is the
     # slide at native_ppi.
     dpi: float | None
     # Pixels per inch of the page of the image that covers the most of the page;
     # None if the page has no image.
     native_ppi: float | None
-    sidebar: Sidebar | None  # on a Classkick page only
-    text: list[TextSpan]  # an `other` page's text layer; empty on a Classkick page
+    sidebar: Sidebar | None  # on a slide export's page only
+    text: list[TextSpan]  # an `other` page's text layer; empty on a slide export's page
 
 
 @dataclass(frozen=True)
 class Region:
     image: Image.Image  # RGB
-    box: list[float]  # the box rendered, widened to whole slide pixels on Classkick
+    # The box rendered: on a slide export, widened to whole slide pixels.
+    box: list[float]
     # Image pixels per native pixel, so above 1 holds no new detail. None where the
     # region holds ink drawn as vectors or the page has no image: no ceiling.
     scale: float | None
@@ -95,7 +100,7 @@ def open_pdf(source: Path | bytes) -> pdfium.PdfDocument:
 
 
 def sidebar(page: pdfium.PdfPage) -> Sidebar | None:
-    """The sidebar of a Classkick export page, or None if the page is not one."""
+    """The sidebar of a slide export page, or None if the page is not one."""
     if pdfium_c.FPDFPage_GetAnnotCount(page.raw):
         return None
     images: list[pdfium.PdfImage] = []
@@ -110,7 +115,7 @@ def sidebar(page: pdfium.PdfPage) -> Sidebar | None:
             lines.append(obj.extract().strip())
         else:
             return None
-    if len(images) != 1 or "Printed from Classkick" not in lines:
+    if len(images) != 1 or SIDEBAR_FOOT not in lines:
         return None
     bounds = images[0].get_bounds()
     if any(abs(a - b) > TOLERANCE for a, b in zip(bounds, SLIDE_BOX, strict=True)):
@@ -132,15 +137,15 @@ def sidebar(page: pdfium.PdfPage) -> Sidebar | None:
     )
 
 
-def classkick_sidebars(pdf: pdfium.PdfDocument) -> list[Sidebar] | None:
-    """Each page's sidebar if every page is a Classkick page, else None."""
+def slide_export_sidebars(pdf: pdfium.PdfDocument) -> list[Sidebar] | None:
+    """Each page's sidebar if every page is a slide export's page, else None."""
     found = [s for s in (sidebar(page) for page in pdf) if s is not None]
     return found if found and len(found) == len(pdf) else None
 
 
 def render_page(page: pdfium.PdfPage, kind: SourceKind) -> Page:
     """The working image of a page, with what is recorded about it at ingest."""
-    if kind == "classkick":
+    if kind == "slide_export":
         slide = _slide(page)
         return Page(_composite(slide), None, _native_ppi([slide]), sidebar(page), [])
     # pypdfium2 rounds the bitmap size up, so the cap sits a hair under MAX_EDGE.
@@ -166,9 +171,9 @@ def render_region(
     page: pdfium.PdfPage, kind: SourceKind, box: Sequence[float], longest_edge: int
 ) -> Region:
     """`box` of the page's working image with its longest edge near `longest_edge`
-    pixels: rendered from the PDF at that scale, or on a Classkick page cropped from
-    the slide image and resampled, enlarging by at most 2x."""
-    if kind == "classkick":
+    pixels: rendered from the PDF at that scale, or on a slide export's page cropped
+    from the slide image and resampled, enlarging by at most 2x."""
+    if kind == "slide_export":
         part, used = crop(_composite(_slide(page)), box)
         factor = min(longest_edge / max(part.size), MAX_ENLARGEMENT)
         size = (round(part.width * factor), round(part.height * factor))

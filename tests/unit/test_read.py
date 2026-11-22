@@ -263,7 +263,7 @@ def test_a_region_is_grown_by_the_margin_clamped_and_a_shared_box_sent_once(
 def test_on_a_scanned_page_a_region_is_clamped_and_stops_at_twice_native(
     fixture_workspace: tuple[Workspace, IngestSummary], tmp_path: Path
 ) -> None:
-    student, _ = student_of(fixture_workspace, "not-classkick")
+    student, _ = student_of(fixture_workspace, "not-slide-export")
     workspace = copy_student(fixture_workspace, student, tmp_path / "ws")
     found = Map(
         entries=[
@@ -336,9 +336,9 @@ def test_a_turned_photo_page_is_sent_upright_and_corrected_and_a_flat_page_as_is
     )
     with render.open_pdf(workspace.source_pdf(student)) as pdf:
         [crop] = images.crops["Q4.c"]
-        page3 = render.render_region(pdf[2], "classkick", crop.box, BUDGET).image
+        page3 = render.render_region(pdf[2], "slide_export", crop.box, BUDGET).image
         [crop] = images.crops["Q4.a"]
-        page2 = render.render_region(pdf[1], "classkick", crop.box, BUDGET).image
+        page2 = render.render_region(pdf[1], "slide_export", crop.box, BUDGET).image
     expected = prep.reduced_png(prep.correct_contrast(prep.rotate(page3, 1)), BUDGET)
     assert regions[("Q4.c",)] == expected
     assert regions[("Q4.a",)] == prep.reduced_png(page2, BUDGET)
@@ -367,7 +367,7 @@ def test_a_page_flagged_as_a_photo_is_corrected_only_when_it_is_not_mostly_blank
     page = page_image(workspace, student, 1)
     with render.open_pdf(workspace.source_pdf(student)) as pdf:
         [crop] = images.crops["Q1"]
-        region = render.render_region(pdf[0], "classkick", crop.box, BUDGET).image
+        region = render.render_region(pdf[0], "slide_export", crop.box, BUDGET).image
     sent = [i for i in images.items if isinstance(i, bytes)]
     for image, png in [(page, sent[0]), (region, sent[1])]:
         shown = prep.correct_contrast(image) if corrected else image
@@ -505,7 +505,7 @@ def blanked_where(png: bytes, plain: bytes) -> list[float]:
 @pytest.mark.parametrize("budget", [1536, 400])
 @pytest.mark.parametrize("photo", [False, True])
 @pytest.mark.parametrize("rotation", [0, 90, 180, 270])
-@pytest.mark.parametrize("layout", ["ink-in-place", "not-classkick"])
+@pytest.mark.parametrize("layout", ["ink-in-place", "not-slide-export"])
 def test_a_name_is_blanked_where_it_is_at_every_turn_size_and_layout(
     fixture_workspace: tuple[Workspace, IngestSummary],
     tmp_path: Path,

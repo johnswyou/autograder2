@@ -155,7 +155,7 @@ def make_class(
         record = IngestRecord(
             student_name=f"Student {key}",
             student_key=key,
-            source_kind="other" if key in other else "classkick",
+            source_kind="other" if key in other else "slide_export",
             pages=[
                 IngestPage(
                     number=n,
@@ -1215,7 +1215,7 @@ def test_the_scan_among_the_fixture_s_slide_exports_is_another_rendering(
         key = names[truth.student_name].student_key
         shutil.copytree(shared.student_dir(key), workspace.student_dir(key))
         write_model(workspace.map_json(key), map_of(truth))
-        if truth.layout_class == "not-classkick":
+        if truth.layout_class == "not-slide-export":
             scan = key
 
     check_class(workspace, summary.students)

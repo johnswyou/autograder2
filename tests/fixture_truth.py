@@ -48,7 +48,7 @@ class SubmissionTruth(Schema):
         "letters-listed",
         "small-writing",
         "low-resolution",
-        "not-classkick",
+        "not-slide-export",
         # The same assignment written on the blank's own pages (fixtures/annotated).
         "typed-on-blank",
         "ink-on-blank",
@@ -71,7 +71,7 @@ class SubmissionTruth(Schema):
         "only-choice",
     ]
     student_name: str
-    source_kind: Literal["classkick", "other"]
+    source_kind: Literal["slide_export", "other"]
     pages: list[IngestPage]
     # Per page, the clockwise degrees that turn the student's work upright.
     rotations: list[Literal[0, 90, 180, 270]]

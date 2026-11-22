@@ -118,7 +118,7 @@ def test_prepare_refuses_a_workspace_prepared_from_another_blank(
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     workspace = Workspace(tmp_path / "ws")
     workspace.blank_pdf.parent.mkdir(parents=True)
-    first = (FIXTURES / "blank_classkick.pdf").read_bytes()
+    first = (FIXTURES / "blank_slide_export.pdf").read_bytes()
     workspace.blank_pdf.write_bytes(first)
     shutil.copy(FIXTURES / "blank.pdf", "blank.pdf")
 
