@@ -1,7 +1,7 @@
 """The point allocator: points go to parts, in whole steps, so that they
-sum exactly to the instructor's total or page maximums; a part's score is its
-points times the share of its criteria's points earned, rounded to the step. No
-model call anywhere."""
+sum exactly to the instructor's total or page maximums, or to the values printed
+on the blank; a part's score is its points times the share of its criteria's
+points earned, rounded to the step. No model call anywhere."""
 
 import re
 import shutil
@@ -25,16 +25,19 @@ from autograder2.prepare.key import (
     page_points,
     part_hash,
     point_problems,
+    printed_constraint,
+    printed_notes,
     rubric_md,
     save_key,
     scaled,
     weight,
 )
 from autograder2.report.report import Stored, points_of, score, sum_of
-from autograder2.schemas.common import Provenance
+from autograder2.schemas.common import PrintedPoints, Provenance
 from autograder2.schemas.grade import CriterionGrade, Grade, GradeRecord
 from autograder2.schemas.key import Criterion, Key, KeyPart, PointConstraint, Policies
 from autograder2.schemas.reading import FinalAnswer, Reading, ReadingRecord
+from autograder2.schemas.spec import Spec
 from autograder2.schemas.submission import IngestRecord
 from autograder2.workspace import Workspace, write_model
 from tests.fixture_truth import FIXTURES, NOBODY, answer
@@ -79,8 +82,31 @@ def keyed(parts: Sequence[KeyPart], step: str = "0.25", **points: object) -> Key
     )
 
 
+def under(id: str, target: str) -> bool:
+    """Whether the part `id` is the problem or part `target`, or lies below it."""
+    return id == target or id.startswith(target + ".")
+
+
 def with_points(key: Key, **points: object) -> Key:
     return key.model_copy(update={"points": PointConstraint.model_validate(points)})
+
+
+def named(values: Mapping[str, object]) -> list[dict[str, object]]:
+    """Printed points: each problem or part id with its value."""
+    return [{"target": target, "points": value} for target, value in values.items()]
+
+
+# An assignment in small: two multiple-choice problems that print no value, a
+# problem of four parts that weigh 3, 3, 4 and 2, and a problem of one part.
+PRINTED = [
+    part("Q1", 1, "1"),
+    part("Q2", 1, "1"),
+    part("Q21.a", 2, "3"),
+    part("Q21.b", 2, "1", "2"),
+    part("Q21.c", 3, "4"),
+    part("Q21.d", 3, "2"),
+    part("Q24", 3, "2", "2"),
+]
 
 
 # --- by hand --------------------------------------------------------------------------
@@ -173,6 +199,41 @@ def test_a_total_is_shared_by_all_parts_and_a_page_s_maximum_is_its_parts_sum() 
     assert page_points(key) == {1: D("3.75"), 2: D("6.25"), 3: 5, 4: 5}
 
 
+def test_a_printed_problem_value_is_shared_by_its_parts_and_the_rest_keep_theirs() -> (
+    None
+):
+    # Q21's 10 points are 40 steps for the weights 3, 3, 4, 2 (12): 10, 10, 13.33,
+    # 6.67. Floors 10, 10, 13, 6 leave 1 step, for Q21.d (remainder 8 of 12).
+    key = keyed(PRINTED, printed=named({"Q21": 10, "Q24": 5}))
+
+    assert allocation(key) == {
+        "Q1": 1,
+        "Q2": 1,
+        "Q21.a": D("2.5"),
+        "Q21.b": D("2.5"),
+        "Q21.c": D("3.25"),
+        "Q21.d": D("1.75"),
+        "Q24": 5,
+    }
+    assert page_points(key) == {1: 2, 2: 5, 3: 10}
+    assert point_problems(key, 3) == []
+
+
+def test_a_printed_part_value_is_that_part_s_and_comes_out_of_its_problem_s() -> None:
+    alone = keyed(PRINTED, printed=named({"Q21.a": 4}))
+    # Q21.a takes its 4 of Q21's 10. The other 6 are 24 steps for the weights 3, 4,
+    # 2 (9): 8, 10.67, 5.33. Floors 8, 10, 5 leave 1 step, for Q21.c.
+    both = keyed(PRINTED, printed=named({"Q21": 10, "Q21.a": 4}))
+    # Every part named, and the values add up to the problem's: it adds nothing.
+    agreeing = named({"Q21": 10, "Q21.a": 4, "Q21.b": 3, "Q21.c": 2, "Q21.d": 1})
+
+    assert list(allocation(alone).values()) == [1, 1, 4, 3, 4, 2, 4]
+    assert list(allocation(both).values()) == [*(1, 1, 4, 2, D("2.75"), D("1.25"), 4)]
+    assert list(allocation(keyed(PRINTED, printed=agreeing)).values()) == [
+        *(1, 1, 4, 3, 2, 1, 4)
+    ]
+
+
 def test_with_no_constraint_each_part_is_worth_its_criteria() -> None:
     assert list(allocation(KEY).values()) == [1, 1, 1, 2, 3, 2, 2, 2, 2]
     assert page_points(KEY) == {1: 3, 2: 5, 3: 4, 4: 4}
@@ -238,8 +299,9 @@ def hashes(key: Key) -> dict[str, str]:
 
 def test_no_part_hash_depends_on_the_constraint() -> None:
     pages, total = with_points(KEY, pages=[6, 4, 3, 2]), with_points(KEY, total=20)
+    printed = with_points(KEY, printed=named({"Q4": 10, "Q5.a": 3}))
 
-    assert hashes(pages) == hashes(total) == hashes(KEY)
+    assert hashes(pages) == hashes(total) == hashes(printed) == hashes(KEY)
 
 
 def test_the_constraint_is_written_at_the_end_of_key_yaml_and_left_out_when_unset(
@@ -256,6 +318,11 @@ def test_the_constraint_is_written_at_the_end_of_key_yaml_and_left_out_when_unse
             "  pages:\n    - 6\n    - 4.5\n    - 3\n    - 2\n",
         ),
         ({"total": "20"}, "  total: 20\n"),
+        (
+            {"printed": named({"Q4": "7.5", "Q5.a": 2})},
+            "  printed:\n    - target: Q4\n      points: 7.5\n"
+            "    - target: Q5.a\n      points: 2\n",
+        ),
     ]:
         key = with_points(KEY, **points)
         save_key(path, key)
@@ -271,11 +338,19 @@ def test_the_constraint_is_written_at_the_end_of_key_yaml_and_left_out_when_unse
     assert load_key(path).points is None
 
 
-@pytest.mark.parametrize("points", [{}, {"total": 4, "pages": [4]}])
-def test_a_constraint_is_a_total_or_page_maximums_never_both(
+@pytest.mark.parametrize(
+    "points",
+    [
+        {},
+        {"total": 4, "pages": [4]},
+        {"total": 4, "printed": named({"Q1": 4})},
+        {"pages": [4], "printed": []},
+    ],
+)
+def test_a_constraint_is_a_total_page_maximums_or_printed_points_and_only_one(
     points: dict[str, object],
 ) -> None:
-    with pytest.raises(ValidationError, match="either a total or page maximums"):
+    with pytest.raises(ValidationError, match="only one of a total, page maximums"):
         PointConstraint.model_validate(points)
 
 
@@ -325,6 +400,38 @@ REFUSED = [
         with_points(KEY, pages=[3, 5, 4, "0.25"]),
         "page 4's maximum is 0.25: 1 step of 0.25 for 2 parts, and each part needs one",
     ),
+    (
+        with_points(KEY, printed=named({"Q4": "7.1"})),
+        "Q4's printed value is 7.1, not a multiple of the point step 0.25",
+    ),
+    (
+        with_points(KEY, printed=named({"Q4": "0.5"})),
+        "Q4's printed value is 0.5: 2 steps of 0.25 for 3 parts, and each part needs"
+        " one",
+    ),
+    (
+        with_points(KEY, printed=named({"Q9": 3})),
+        "Q9's printed value is 3, but Q9 has no part",
+    ),
+    (
+        with_points(KEY, printed=named({"Q9": 0})),
+        "Q9's printed value is 0, but Q9 has no part",
+    ),
+    (
+        with_points(KEY, printed=named({"Q4": 7, "Q4.a": 2, "Q4.b": 3, "Q4.c": 1})),
+        "Q4's printed value less its parts' own is 1, but the rest of Q4 has no part",
+    ),
+    (
+        with_points(KEY, printed=named({"Q4": 4, "Q4.a": 2, "Q4.b": 3})),
+        "Q4's printed value less its parts' own is -1, below zero",
+    ),
+    (
+        with_points(
+            KEY,
+            printed=[{"target": "Q1", "points": 2}, {"target": "Q1", "points": 3}],
+        ),
+        "Q1 is named twice in the printed points",
+    ),
 ]
 REFUSED_IDS = [
     "page below zero",
@@ -337,6 +444,13 @@ REFUSED_IDS = [
     "no step for parts",
     "total fewer steps than parts",
     "one step for two parts",
+    "printed off the step",
+    "printed fewer steps than parts",
+    "printed for no part",
+    "nothing printed for no part",
+    "parts below their problem",
+    "parts above their problem",
+    "printed twice",
 ]
 
 
@@ -364,7 +478,7 @@ def refused_workspace(tmp_path: Path, key: Key) -> Workspace:
 
 
 @pytest.mark.parametrize(("key", "line"), REFUSED, ids=REFUSED_IDS)
-def test_a_constraint_that_cannot_be_met_is_refused_in_one_line_naming_the_page(
+def test_a_constraint_that_cannot_be_met_is_refused_in_one_line_naming_its_place(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: Key, line: str
 ) -> None:
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
@@ -439,7 +553,7 @@ STEPS = [D("0.1"), D("0.25"), D("0.5"), D("1"), D("2")]
 def constrained(draw: st.DrawFn) -> Key:
     """A key whose parts lie on random pages with random weights in steps, and a
     random constraint that can be met: page maximums or a total of at least one
-    step per part."""
+    step per part, or printed values for some problems, some parts or both."""
     step = draw(st.sampled_from(STEPS))
     pages = draw(st.integers(1, 6))
     parts: list[KeyPart] = []
@@ -452,9 +566,25 @@ def constrained(draw: st.DrawFn) -> Key:
             parts.append(part(id, draw(st.integers(1, pages)), *weights))
     # Often scarce: barely one step per part, where a part is left with nothing.
     extra = st.one_of(st.integers(0, 2), st.integers(0, 60))
-    if draw(st.booleans()):
+    kind = draw(st.sampled_from(["total", "pages", "printed"]))
+    if kind == "total":
         total = step * (len(parts) + draw(extra))
         return keyed(parts, str(step), total=total)
+    if kind == "printed":
+        values: dict[str, Decimal] = {}
+        for problem in dict.fromkeys(problem_of(p.id) for p in parts):
+            mine = [p.id for p in parts if problem_of(p.id) == problem]
+            own = {
+                id: step * (1 + draw(extra))
+                for id in mine
+                if id != problem and draw(st.booleans())
+            }
+            if draw(st.booleans()):  # the problem prints a value too
+                rest = len(mine) - len(own)
+                left = step * (rest + draw(extra)) if rest else D(0)
+                values[problem] = sum(own.values(), left)
+            values |= own
+        return keyed(parts, str(step), printed=named(values))
     counts = [sum(p.home_page == n for p in parts) for n in range(1, pages + 1)]
     maxima = [step * (n + draw(extra)) if n else D(0) for n in counts]
     return keyed(parts, str(step), pages=maxima)
@@ -468,6 +598,13 @@ def test_allocated_points_always_sum_exactly_to_the_constraint(key: Key) -> None
 
     if key.points.total is not None:
         assert sum(points.values(), D(0)) == key.points.total
+    elif key.points.printed is not None:
+        for printed in key.points.printed:
+            below = [points[p.id] for p in key.parts if under(p.id, printed.target)]
+            assert sum(below, D(0)) == printed.points
+        for p in key.parts:  # with no printed value above it, its own weight
+            if not any(under(p.id, x.target) for x in key.points.printed):
+                assert points[p.id] == weight(p)
     else:
         for n, maximum in enumerate(key.points.pages or [], 1):
             on_page = [points[p.id] for p in key.parts if p.home_page == n]
@@ -489,11 +626,18 @@ def test_no_heavier_part_gets_fewer_points_than_a_lighter_one_it_shares_with(
     points = allocation(key)
     assert key.points is not None
     pages = sorted({p.home_page for p in key.parts})
-    groups = (
-        [key.parts]
-        if key.points.total is not None
-        else [[p for p in key.parts if p.home_page == n] for n in pages]
-    )
+    if key.points.total is not None:
+        groups = [key.parts]
+    elif key.points.printed is not None:
+        # Parts share with those under the same nearest printed value.
+        targets = [x.target for x in key.points.printed]
+        nearest = {
+            p.id: max((t for t in targets if under(p.id, t)), key=len, default=None)
+            for p in key.parts
+        }
+        groups = [[p for p in key.parts if nearest[p.id] == t] for t in targets]
+    else:
+        groups = [[p for p in key.parts if p.home_page == n] for n in pages]
 
     for group in groups:
         for a in group:
@@ -504,6 +648,129 @@ def test_no_heavier_part_gets_fewer_points_than_a_lighter_one_it_shares_with(
                         [points[p.id] for p in group],
                         key.points,
                     )
+
+
+def test_printed_values_that_cannot_be_used_are_left_out_and_named() -> None:
+    printed = [
+        PrintedPoints(target=target, points=D(value))
+        for target, value in [
+            ("Q21", "10"),  # its parts print 11 in all
+            ("Q21.a", "4"),
+            ("Q21.b", "3"),
+            ("Q21.c", "2"),
+            ("Q21.d", "2"),
+            ("Q24", "5.1"),
+            ("Q1", "1"),
+            ("Q1", "2"),
+            ("Q9", "3"),
+            ("Q2", "2"),
+            ("Q2", "2"),  # the same value twice is one value
+        ]
+    ]
+
+    constraint, notes = printed_constraint(printed, PRINTED, D("0.25"))
+
+    assert constraint == PointConstraint.model_validate(
+        {"printed": named({"Q21.a": 4, "Q21.b": 3, "Q21.c": 2, "Q21.d": 2, "Q2": 2})}
+    )
+    assert notes == [
+        "Q1 prints more than one value (1, 2): none is applied.",
+        "Q21 prints 10 points, which does not fit the values its parts print: theirs"
+        " are applied, and Q21's is not.",
+        "Q24's printed value is 5.1, not a multiple of the point step 0.25. It is not"
+        " applied.",
+        "Q9's printed value is 3, but Q9 has no part. It is not applied.",
+    ]
+    assert list(allocation(keyed(PRINTED)).values()) == [1, 1, 3, 3, 4, 2, 4]
+    applied = keyed(PRINTED).model_copy(update={"points": constraint})
+    assert list(allocation(applied).values()) == [1, 2, 4, 3, 2, 2, 4]
+
+
+def test_a_problem_value_its_parts_add_up_to_stands_and_nothing_printed_is_none() -> (
+    None
+):
+    agreeing = [
+        PrintedPoints(target=target, points=D(value))
+        for target, value in [("Q21", 10), ("Q21.a", 4), ("Q21.b", 6), ("Q24", 5)]
+    ]
+
+    # Q21.c and Q21.d have nothing left to share, so Q21's 10 does not fit.
+    constraint, notes = printed_constraint(agreeing, PRINTED, D("0.25"))
+
+    assert constraint is not None and constraint.printed == [
+        agreeing[1],
+        agreeing[2],
+        agreeing[3],
+    ]
+    assert len(notes) == 1 and notes[0].startswith("Q21 prints 10 points, which")
+    whole = [*agreeing[:2], PrintedPoints(target="Q21.b", points=D(3)), agreeing[3]]
+    assert printed_constraint(whole, PRINTED, D("0.25")) == (
+        PointConstraint(printed=whole),
+        [],
+    )
+    assert printed_constraint([], PRINTED, D("0.25")) == (None, [])
+    # A value that is wrong in itself is named for that, not for its parts' values.
+    off = [PrintedPoints(target="Q21", points=D("10.1")), agreeing[1]]
+    assert printed_constraint(off, PRINTED, D("0.25")) == (
+        PointConstraint(printed=[agreeing[1]]),
+        [
+            "Q21's printed value is 10.1, not a multiple of the point step 0.25. It"
+            " is not applied."
+        ],
+    )
+
+
+def test_the_notes_on_printed_points_are_for_a_key_that_applies_them() -> None:
+    unread = "Page 2: the parser read a point value of 15."
+    spec = Spec(
+        parts=[],
+        printed_points=[
+            PrintedPoints(target="Q21", points=D(10)),
+            PrintedPoints(target="Q24", points=D("5.1")),
+        ],
+        unconfirmed_points=[unread],
+        printed_total=D(20),
+    )
+    applied, _ = printed_constraint(spec.printed_points, PRINTED, D("0.25"))
+    key = keyed(PRINTED).model_copy(update={"points": applied})
+
+    # Q1 and Q2 at 1 each, Q21 at its 10, and Q24 at its weight of 4.
+    assert printed_notes(spec, key) == [
+        unread,
+        "Q24's printed value is 5.1, not a multiple of the point step 0.25. It is not"
+        " applied.",
+        "The blank prints a total of 20 points, and the key's points add up to 16.",
+    ]
+    agreeing = spec.model_copy(update={"printed_total": D(16)})
+    assert len(printed_notes(agreeing, key)) == 2
+    # Points set another way, or printed points declined, are the instructor's own.
+    assert printed_notes(spec, keyed(PRINTED, total=20)) == []
+    assert printed_notes(spec, keyed(PRINTED)) == []
+    assert printed_notes(Spec(parts=[]), keyed(PRINTED)) == []
+
+
+@settings(deadline=None, max_examples=300)
+@given(key=constrained(), data=st.data())
+def test_whatever_the_blank_prints_the_points_applied_can_be_met(
+    key: Key, data: st.DataObject
+) -> None:
+    step = key.policies.point_step
+    ids = [p.id for p in key.parts]
+    targets = st.sampled_from([*ids, *(problem_of(id) for id in ids), "Q99"])
+    values = st.integers(0, 80).map(lambda n: step * n / 2)  # half of them off it
+    printed = data.draw(
+        st.lists(st.builds(PrintedPoints, target=targets, points=values), max_size=8)
+    )
+
+    constraint, notes = printed_constraint(printed, key.parts, step)
+
+    applied = key.model_copy(update={"points": constraint})
+    assert point_problems(applied) == []
+    assert sum(allocation(applied).values(), D(0)) >= 0  # and it allocates
+    # Every target is applied or named in a line, never dropped in silence.
+    kept = constraint.printed or [] if constraint else []
+    assert len(kept) + len(notes) == len({p.target for p in printed})
+    assert all(p in printed for p in kept)
 
 
 def stored(key: Key, earned: Mapping[str, Sequence[Decimal]]) -> Stored:

@@ -10,6 +10,7 @@ from autograder2.schemas.common import (
     DiagramElement,
     PartId,
     Points,
+    PrintedPoints,
     ResponseType,
     Schema,
 )
@@ -116,9 +117,12 @@ class Policies(Schema):
 
 
 # The instructor's points: a total for the assignment, or one maximum per page of the
-# blank in page order, never both. It lies outside every part and the policies, so
-# that setting it changes no part hash and re-grades nobody. Plain Decimals, so that
-# a value below zero is refused by the point check, which names its page.
+# blank in page order, or the values printed on the blank, and only one of the three.
+# A printed value is the maximum of its problem or part; a part's own value comes out
+# of its problem's, and a part with no printed value above it keeps its criteria's
+# points. It lies outside every part and the policies, so that setting it changes no
+# part hash and re-grades nobody. A total and a page maximum are plain Decimals, so
+# that a value below zero is refused by the point check, which names its page.
 class PointConstraint(Schema):
     model_config = ConfigDict(
         json_schema_mode_override="serialization",
@@ -127,11 +131,14 @@ class PointConstraint(Schema):
 
     total: Decimal | None = None
     pages: list[Decimal] | None = None
+    printed: list[PrintedPoints] | None = None
 
     @model_validator(mode="after")
-    def _a_total_or_pages(self) -> Self:
-        if (self.total is None) == (self.pages is None):
-            raise ValueError("give either a total or page maximums")
+    def _one_kind(self) -> Self:
+        if sum(v is not None for v in (self.total, self.pages, self.printed)) != 1:
+            raise ValueError(
+                "give only one of a total, page maximums and printed points"
+            )
         return self
 
 

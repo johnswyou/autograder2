@@ -18,6 +18,7 @@ from autograder2.config import Models, read_lock
 from autograder2.llm.models import Catalog, recheck_providers
 from autograder2.prepare.key import load_key, part_hash, save_key
 from autograder2.prepare.verify import Verification
+from autograder2.schemas.common import PrintedPoints
 from autograder2.schemas.key import Criterion, Key, KeyPart, PointConstraint, Policies
 from autograder2.schemas.spec import Part, Spec
 from autograder2.workspace import Workspace, write_model
@@ -628,6 +629,166 @@ def test_a_fresh_prepare_writes_the_points_given_into_the_key(
         "Spent by this command: $0.0000.",  # the stages are fakes that book nothing
     ]
     assert "## Q1: 1, page 1, 2 points\n" in workspace.rubric_md.read_text()
+
+
+Q3_PRINTS = PrintedPoints(target="Q3", points=Decimal("2.5"))
+NOT_PRINTED = (
+    "Page 2: the parser read a point value of 15 that the page does not print there"
+    " as one. It is not applied."
+)
+# Q1 and Q3, one point each by the key's criteria. The blank prints 2.5 points for
+# Q3, 3 for a problem the spec does not have, and a total of 5.
+PRINTING = reused_spec(2).model_copy(
+    update={
+        "printed_points": [Q3_PRINTS, PrintedPoints(target="Q9", points=Decimal(3))],
+        "unconfirmed_points": [NOT_PRINTED],
+        "printed_total": Decimal(5),
+    }
+)
+SAID = [
+    "Applied the printed points: Q3 2.5. Parts with none printed, which keep their"
+    " weights: 1.",
+    NOT_PRINTED,
+    "Q9's printed value is 3, but Q9 has no part. It is not applied.",
+    "The blank prints a total of 5 points, and the key's points add up to 3.5.",
+]
+
+
+@pytest.mark.parametrize(
+    ("options", "points", "said", "total"),
+    [
+        ([], PointConstraint(printed=[Q3_PRINTS]), SAID, "3.5"),
+        (["--total", "4"], PointConstraint(total=Decimal(4)), [], "4"),
+        (
+            ["--page-points", "1,2,0,0"],
+            PointConstraint(pages=[Decimal(n) for n in (1, 2, 0, 0)]),
+            [],
+            "3",
+        ),
+        (["--ignore-printed-points"], None, [], "2"),
+    ],
+    ids=["printed", "total", "page maximums", "ignored"],
+)
+def test_a_new_key_takes_the_printed_points_unless_told_otherwise(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+    points: PointConstraint | None,
+    said: list[str],
+    total: str,
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    workspace = prepared_key(tmp_path, monkeypatch)
+    workspace.key_yaml.unlink()
+    write_model(workspace.spec_json, PRINTING)
+
+    async def stages(*args: object) -> tuple[Key, Verification]:  # replaced
+        return key_of(PRINTING), Verification(
+            checker="maker/vision-2", keyed=False, parts=[]
+        )
+
+    monkeypatch.setattr("autograder2.cli._key", stages)
+
+    result = runner.invoke(app, ["prepare", "blank.pdf", "--workspace", "ws", *options])
+
+    assert result.exit_code == 0, result.output
+    assert load_key(workspace.key_yaml).points == points
+    lines = result.output.splitlines()
+    wrote = next(n for n, line in enumerate(lines) if line.startswith("Wrote "))
+    assert lines[wrote + 1 : wrote + 2 + len(said)] == [*said, f"Total points: {total}"]
+    look = workspace.verification_md.read_text()
+    listed = "\n\nPrinted points that need a look:\n\n" + "".join(
+        f"- {line}\n" for line in said[1:]
+    )
+    assert (listed in look) == bool(said)
+    assert ("Printed points" in look) == bool(said)
+    rubric = workspace.rubric_md.read_text()
+    follows = "Points follow the values printed on the blank (Q3 2.5). A part's score"
+    assert (follows in rubric) == bool(said)
+
+
+def test_ignoring_printed_points_takes_them_out_of_a_key_that_has_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    workspace = prepared_key(tmp_path, monkeypatch)
+    plain = load_key(workspace.key_yaml)
+    ignore = ["prepare", "blank.pdf", "--workspace", "ws", "--ignore-printed-points"]
+
+    def ignored(points: PointConstraint | None) -> tuple[list[str], Key]:
+        save_key(workspace.key_yaml, plain.model_copy(update={"points": points}))
+        result = runner.invoke(app, ignore)
+        assert result.exit_code == 0, result.output
+        return result.output.splitlines(), load_key(workspace.key_yaml)
+
+    lines, key = ignored(PointConstraint(printed=[Q3_PRINTS]))
+
+    assert key == plain
+    assert lines[-5:-1] == [
+        "Took the printed points out of ws/key/key.yaml, and wrote solutions.md and"
+        " rubric.md again.",
+        "Total points: 2",
+        "  page 1: 1",
+        "  page 2: 1",
+    ]
+    assert "## Q3: 3, page 2, 1 point\n" in workspace.rubric_md.read_text()
+    # Points the instructor set, and a key without any, are left as they are.
+    left = "ws/key/key.yaml has no problem and is left as it is."
+    total = PointConstraint(total=Decimal(4))
+    for points in (total, None):
+        lines, key = ignored(points)
+        assert (lines[-2], key.points) == (left, points)
+
+
+def test_a_blank_that_prints_no_points_is_prepared_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    workspace = prepared_key(tmp_path, monkeypatch)
+    workspace.key_yaml.unlink()
+    spec = reused_spec(2)
+
+    async def stages(*args: object) -> tuple[Key, Verification]:  # replaced
+        return key_of(spec), Verification(
+            checker="maker/vision-2", keyed=False, parts=[]
+        )
+
+    monkeypatch.setattr("autograder2.cli._key", stages)
+
+    result = runner.invoke(app, ["prepare", "blank.pdf", "--workspace", "ws"])
+
+    assert result.exit_code == 0, result.output
+    assert load_key(workspace.key_yaml).points is None
+    assert "points:" not in workspace.key_yaml.read_text().split("common_errors")[-1]
+    assert "rinted" not in result.output
+    assert "rinted" not in workspace.verification_md.read_text()
+    assert result.output.splitlines()[-4:-1] == [
+        "Total points: 2",
+        "  page 1: 1",
+        "  page 2: 1",
+    ]
+
+
+def test_run_passes_on_that_printed_points_are_to_be_ignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    prepared_key(tmp_path, monkeypatch)
+    passed: list[tuple[object, ...]] = []
+    monkeypatch.setattr("autograder2.cli.prepare", lambda *args: passed.append(args))
+    monkeypatch.setattr("autograder2.cli._grade", lambda *args, **kwargs: None)
+    Path("subs").mkdir()
+    Path("subs", "HW 1 - Ann Example.pdf").write_bytes(b"")
+    run = ["run", "blank.pdf", "subs", "--workspace", "ws"]
+
+    for flag in ([], ["--ignore-printed-points"]):
+        assert runner.invoke(app, [*run, *flag]).exit_code == 0
+
+    blank, ws = Path("blank.pdf"), Path("ws")
+    assert passed == [
+        (blank, None, None, False, None, None, False, ws),
+        (blank, None, None, True, None, None, False, ws),
+    ]
 
 
 def hashes_of(workspace: Workspace) -> dict[str, str]:

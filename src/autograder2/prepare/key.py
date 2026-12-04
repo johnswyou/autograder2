@@ -24,6 +24,7 @@ from ruamel.yaml.nodes import ScalarNode
 from ruamel.yaml.representer import RoundTripRepresenter
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString, LiteralScalarString
 
+from autograder2.schemas.common import PrintedPoints
 from autograder2.schemas.key import Answer, Key, KeyPart, PointConstraint, Policies
 from autograder2.schemas.spec import Part, Spec
 from autograder2.workspace import Workspace
@@ -336,12 +337,14 @@ def weight(part: KeyPart) -> Decimal:
 def allocation(key: Key) -> dict[str, Decimal]:
     """Each part's points, by part id in key order: every maximum and every score
     goes through this. With no constraint, a part is worth its weight. Under page
-    maximums the parts printed on a page share its points, and under a total all
-    parts share it: in proportion to their weights, in whole steps by the largest
-    remainder (a tie to the earlier part). Then a part left with nothing takes one
-    step from the lightest of the parts that hold the most (the later one when
-    their weights are equal too). Raises ValueError for a constraint that cannot be
-    met."""
+    maximums the parts printed on a page share its points, under a total all parts
+    share it, and under printed points the parts of a problem or part that prints a
+    value share that value, while a part with no printed value above it is worth
+    its weight. They share in proportion to their weights, in whole steps by the
+    largest remainder (a tie to the earlier part). Then a part left with nothing
+    takes one step from the lightest of the parts that hold the most (the later one
+    when their weights are equal too). Raises ValueError for a constraint that
+    cannot be met."""
     weights = {p.id: weight(p) for p in key.parts}
     if key.points is None:
         return weights
@@ -357,7 +360,7 @@ def allocation(key: Key) -> dict[str, Decimal]:
                 p.id: Decimal(number(n * step))
                 for p, n in zip(parts, steps, strict=True)
             }
-    return {p.id: points[p.id] for p in key.parts}
+    return {p.id: points.get(p.id, Decimal(number(weights[p.id]))) for p in key.parts}
 
 
 def _steps(steps: int, weights: Sequence[Decimal]) -> list[int]:
@@ -384,10 +387,33 @@ def _shares(
     c: PointConstraint, parts: Sequence[KeyPart | Part]
 ) -> list[tuple[str, str, Decimal, list[KeyPart | Part]]]:
     """What shares points: where, the value's name, the value and its parts. That is
-    the whole assignment under a total, or else each page that has a maximum or a
-    part (a page past the maximums given has 0)."""
+    the whole assignment under a total, each page that has a maximum or a part (a
+    page past the maximums given has 0), or each printed value. A printed value
+    with other printed values below it is shared, less the nearest of those, by its
+    parts that have none; it shares nothing when none is left of either."""
     if c.total is not None:
         return [("the assignment", "the total", c.total, list(parts))]
+    if c.printed is not None:
+        values = {p.target: p.points for p in c.printed}
+        shares: list[tuple[str, str, Decimal, list[KeyPart | Part]]] = []
+        for target, value in values.items():
+            below = [t for t in values if t != target and under(t, target)]
+            # What lies below one of these is inside its value already.
+            nearest = [
+                t for t in below if not any(under(t, b) for b in below if b != t)
+            ]
+            left = value - sum((values[t] for t in nearest), Decimal(0))
+            mine = [
+                p
+                for p in parts
+                if under(p.id, target) and not any(under(p.id, t) for t in below)
+            ]
+            if not below:
+                shares.append((target, f"{target}'s printed value", value, mine))
+            elif mine or left:
+                name = f"{target}'s printed value less its parts' own"
+                shares.append((f"the rest of {target}", name, left, mine))
+        return shares
     given = c.pages or []
     return [
         (
@@ -400,11 +426,17 @@ def _shares(
     ]
 
 
+def under(id: str, target: str) -> bool:
+    """Whether the part or printed target `id` is `target` or lies below it."""
+    return id == target or id.startswith(target + ".")
+
+
 def point_problems(key: Key, pages: int | None = None) -> list[str]:
-    """Why the key's point constraint cannot be met, one line each naming its page:
-    a value below zero or off the point step, a page with points but no part, fewer
-    steps than the parts that share them, or parts that weigh nothing; and, given
-    the blank's number of `pages`, page maximums of another number. Nothing for no
+    """Why the key's point constraint cannot be met, one line each naming its page,
+    problem or part: a value below zero or off the point step, a value with no part
+    to take it, fewer steps than the parts that share them, parts that weigh
+    nothing, or a problem or part given two printed values; and, given the blank's
+    number of `pages`, page maximums of another number. Nothing for no
     constraint."""
     weights = {p.id: weight(p) for p in key.parts}
     return _problems(key.points, key.policies.point_step, key.parts, pages, weights)
@@ -432,6 +464,12 @@ def _problems(
             f"the key gives {len(c.pages)} page maximums and the blank has"
             f" {pages} pages"
         )
+    twice = Counter(p.target for p in c.printed or [])
+    problems += [
+        f"{target} is named twice in the printed points"
+        for target, n in twice.items()
+        if n > 1
+    ]
     for where, name, value, parts in _shares(c, all_parts):
         try:
             whole = step > 0 and value % step == 0
@@ -449,7 +487,7 @@ def _problems(
                 f"{name} is {number(value)}, not a multiple of the point step"
                 f" {number(step)}"
             )
-        elif value and not parts:
+        elif not parts and (value or c.printed is not None):  # a page may have none
             problems.append(f"{name} is {number(value)}, but {where} has no part")
         elif value / step < len(parts):
             steps, n = int(value / step), len(parts)
@@ -479,10 +517,78 @@ def scaled(points: Decimal, earned: Decimal, weight: Decimal, step: Decimal) -> 
     return Decimal(number(steps.to_integral_value(ROUND_HALF_UP) * step))
 
 
+def printed_constraint(
+    printed: Sequence[PrintedPoints], parts: Sequence[KeyPart], step: Decimal
+) -> tuple[PointConstraint | None, list[str]]:
+    """The constraint that gives `parts` the point values `printed` on the blank,
+    or None when none can be used; and one line for each problem or part whose
+    value is left out: it prints two different values, its value cannot be met, or
+    it does not fit the values printed on its own parts, which then stand."""
+    notes: list[str] = []
+    values: dict[str, Decimal] = {}
+    for target in dict.fromkeys(p.target for p in printed):
+        found = sorted({p.points for p in printed if p.target == target})
+        if len(found) == 1:
+            values[target] = found[0]
+        else:
+            both = ", ".join(map(number, found))
+            notes.append(
+                f"{target} prints more than one value ({both}): none is applied."
+            )
+    weights = {p.id: weight(p) for p in parts}
+    kept: dict[str, Decimal] = {}
+    # The deepest first, so that a part's value stands before its problem's is tried.
+    for target in sorted(values, key=lambda t: -t.count(".")):
+        own = {target: values[target]}
+        below = {t: v for t, v in kept.items() if under(t, target)}
+        if found := _problems(_printed(own), step, parts, None, weights):
+            notes.append(f"{found[0]}. It is not applied.")
+        elif below and _problems(_printed(below | own), step, parts, None, weights):
+            notes.append(
+                f"{target} prints {number(values[target])} points, which does not fit"
+                f" the values its parts print: theirs are applied, and {target}'s is"
+                " not."
+            )
+        else:
+            kept[target] = values[target]
+    applied = {t: kept[t] for t in values if t in kept}
+    return (_printed(applied) if applied else None), notes
+
+
+def printed_notes(spec: Spec, key: Key) -> list[str]:
+    """What the instructor is told about the points the blank prints, one line
+    each, when `key` applies them as `printed_constraint` gives them: each value
+    the parse did not find printed, each value left out, and a printed total that
+    the key's points do not add up to. Nothing when the key's points are set
+    another way, which is the instructor's own choice."""
+    step = key.policies.point_step
+    applied, left_out = printed_constraint(spec.printed_points, key.parts, step)
+    if key.points != applied:
+        return []
+    notes = [*spec.unconfirmed_points, *left_out]
+    total = sum(allocation(key).values(), Decimal(0))
+    if spec.printed_total is not None and spec.printed_total != total:
+        notes.append(
+            f"The blank prints a total of {number(spec.printed_total)} points, and"
+            f" the key's points add up to {number(total)}."
+        )
+    return notes
+
+
+def _printed(values: Mapping[str, Decimal]) -> PointConstraint:
+    return PointConstraint(
+        printed=[PrintedPoints(target=t, points=v) for t, v in values.items()]
+    )
+
+
 def constraint_text(c: PointConstraint) -> str:
-    """`c` in words: "a total of 34", or "page maximums of 3, 3, 4"."""
+    """`c` in words: "a total of 34", "page maximums of 3, 3, 4", or "the values
+    printed on the blank (Q21 10, Q24 5)"."""
     if c.total is not None:
         return f"a total of {number(c.total)}"
+    if c.printed is not None:
+        values = ", ".join(f"{p.target} {number(p.points)}" for p in c.printed)
+        return f"the values printed on the blank ({values})"
     return "page maximums of " + ", ".join(number(v) for v in c.pages or [])
 
 

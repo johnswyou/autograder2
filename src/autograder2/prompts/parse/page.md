@@ -2,7 +2,7 @@ You are reading one page of an assignment so that each of its questions can late
 
 Leave out everything on the page that is not a question: titles, headers and footers, page numbers, name and date lines, and instructions on how to work or how to answer, such as "Show all your work" or "Choose the one best answer". Keep anything a solver needs, such as given values or what an answer must be expressed in terms of. When such text serves several questions or sub-parts, it is a shared stem.
 
-Return a JSON object with two fields, `items` and `shared_stems`.
+Return a JSON object with three fields, `items`, `shared_stems` and `total_points`.
 
 `items` lists the questions and sub-parts printed on the page, in reading order. A question with sub-parts gives one item for its introduction and one item for each sub-part, and a sub-part with sub-parts of its own is treated the same way. Each item has these fields:
 
@@ -14,12 +14,15 @@ Return a JSON object with two fields, `items` and `shared_stems`.
 - `band`: [top, bottom], the vertical extent of the item on this page, as fractions of the image height: 0 is the top edge of the image and 1 the bottom edge. It runs from the top of the item's label down to where the next item starts, so that it includes the empty space left below the item for its answer. The band of the last item on the page runs down to the bottom of the printed content.
 - `figures`: the box [x0, y0, x1, y1] of each diagram, graph, table or picture printed as part of the item, as fractions of the image width and height measured from its top-left corner. A printed mark that only shows where to draw or write, such as a dot, a set of empty axes or a blank line, is answer space and not a figure.
 - `continues_from_previous_page`: true when the item began on an earlier page: either it is the rest of a question whose start is on the previous page, printed here without a label, or it is a sub-part whose question is not printed on this page. Otherwise false.
+- `points`: the point value printed with the item, as a number: 10 for "(10 points)", "[10 marks]" or "10 pts". Null when none is printed with it. Give a value to the item it is printed with and to no other: a value printed with a question's introduction belongs to the introduction, not to its sub-parts, and so does a value printed beside the question's label where the first sub-part starts on the same line. A number inside the question, such as the 15 of "a 15 m track", is not a point value. Neither is a value printed once for several questions, such as "2 points each", nor a total for a section, a page or the whole assignment. Keep the printed value in `text` as well, as it is printed.
 
 `shared_stems` lists passages printed for several questions or sub-parts at once: a passage such as "Questions 3 to 5 refer to the following table." together with what follows it, or a sentence printed between sub-parts that applies to every sub-part after it, such as "Express your answers in terms of a, b and c." A shared stem is not part of the text of the item printed after it. Empty when there is none. Each has these fields:
 
 - `text`: the passage, including the sentence that says which questions it serves.
 - `governs`: the labels of the questions or sub-parts it serves, as printed or as the passage names them, such as ["3", "4", "5"]. Name a sub-part with its question's label first, such as "12 B.". Questions on later pages count.
 - `figures`: the boxes of the passage's figures, given as for an item.
+
+`total_points` is the number of points the page prints as the total for the whole assignment, such as 65 for "Total: 65 points". Null when the page prints none. A total for one section or one page is not this.
 
 Response types. Choose the one that fits what will be checked in the student's final answer:
 

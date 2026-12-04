@@ -526,10 +526,11 @@ def _tried(v: Verdict) -> list[str]:
     return lines
 
 
-def verification_md(record: Verification, key: Key) -> str:
+def verification_md(record: Verification, key: Key, printed: Sequence[str] = ()) -> str:
     """For the instructor, never read back, rendered from `record` with the
     headings of `key`: who made the second solutions, the counts by state, the parts
-    that need a look and what to do; then each part's state, both final answers,
+    that need a look and what to do, and the lines `printed` on the points the blank
+    prints (`printed_notes`); then each part's state, both final answers,
     the arithmetic checks and the referee's reason. Where the referee preferred the
     second solution to an existing key, the second solution in full, so that the key
     can be corrected by hand. Then the part's self-test. Whatever a model wrote is
@@ -569,6 +570,9 @@ def verification_md(record: Verification, key: Key) -> str:
         else "Parts that need a look: none.",
         "",
     ]
+    if printed:
+        lines += ["Printed points that need a look:", ""]
+        lines += [*(f"- {line}" for line in printed), ""]
     rulings = {
         None: "not asked",
         "same": "the two agree in substance",

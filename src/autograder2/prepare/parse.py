@@ -6,16 +6,24 @@ import json
 import re
 from collections import Counter, defaultdict
 from collections.abc import Sequence
+from decimal import Decimal
 
 from PIL import Image, ImageOps
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from autograder2 import prompts
 from autograder2.imaging import render
 from autograder2.imaging.prep import reduced_png
 from autograder2.llm.client import Gateway, Part
 from autograder2.llm.models import ModelInfo
-from autograder2.schemas.common import Box, ResponseType, Schema
+from autograder2.prepare.key import number as shortest
+from autograder2.schemas.common import (
+    Box,
+    Points,
+    PrintedPoints,
+    ResponseType,
+    Schema,
+)
 from autograder2.schemas.spec import CHOICE_TYPES, Band, Spec
 from autograder2.workspace import Workspace, write_model
 
@@ -23,15 +31,30 @@ ROLE = "parser"
 PARAMS = {"max_tokens": 32000}
 MARGIN = 0.03  # of the page height, around the model's band, where a label may be
 COLUMN = 0.25  # of the page width: a label further left or right is another column
+# A number printed as a point value: "(10 points)", "[4 marks]", "2.5 pts".
+POINT_VALUE = re.compile(
+    r"(?<![\d.,])(\d+(?:\.\d+)?)\s*(?:points?|pts?|marks?)\b", re.I
+)
 
 
 class SpecError(Exception):
     """The spec fails its checks. The message lists every failure."""
 
 
+# The model is asked for every field. A default is for a page read before the
+# field existed.
+_ALL_ASKED = ConfigDict(
+    json_schema_mode_override="serialization",
+    json_schema_serialization_defaults_required=True,
+)
+
+
 # What the per-page call returns. Bands and boxes are fractions of the page image.
 # `response_type` is null for an introduction that asks for nothing itself.
+# `points` is the point value printed with the item, null when none is.
 class PageItem(Schema):
+    model_config = _ALL_ASKED
+
     label: str
     parent_label: str
     text: str
@@ -40,6 +63,7 @@ class PageItem(Schema):
     band: Band
     figures: list[Box]
     continues_from_previous_page: bool
+    points: Points | None = None
 
 
 # A passage printed for several questions, and the labels of those it serves.
@@ -49,9 +73,14 @@ class SharedStem(Schema):
     figures: list[Box]
 
 
+# `total_points` is the total the page prints for the whole assignment, null when
+# it prints none.
 class PageParse(Schema):
+    model_config = _ALL_ASKED
+
     items: list[PageItem]
     shared_stems: list[SharedStem]
+    total_points: Points | None = None
 
 
 async def parse(
@@ -61,7 +90,9 @@ async def parse(
     page and `spec.json`, and return the spec. A gap in the numbering gets one
     re-read of its page and one more stitch; a gap that remains is left for the
     caller to warn about. A spec that fails any other check is written to
-    `spec.rejected.json` and raises `SpecError`."""
+    `spec.rejected.json` and raises `SpecError`. A point value reaches the spec
+    only if a page prints it (`confirmed_items`), and the stitch is shown no
+    other."""
     pages = render_blank(workspace)
     page_prompt = prompts.load("parse", "page")
     stitch_prompt = prompts.load("parse", "stitch")
@@ -91,12 +122,15 @@ async def parse(
         return await ask(page_prompt, items, PageParse)
 
     async def stitch(results: list[PageParse]) -> Spec:
+        confirmed, notes = confirmed_items(results, pages)
         read_pages = [
-            {"page": number, **found.model_dump(mode="json")}
-            for number, found in enumerate(results, 1)
+            {"page": number, **found.model_dump(mode="json", exclude={"total_points"})}
+            for number, found in enumerate(confirmed, 1)
         ]
         data = json.dumps({"pages": len(results), "results": read_pages})
-        return await ask(stitch_prompt, [data], Spec)
+        return with_confirmed_points(
+            await ask(stitch_prompt, [data], Spec), confirmed, notes
+        )
 
     results = list(await asyncio.gather(*(read(n) for n in range(1, len(pages) + 1))))
     spec = await stitch(results)
@@ -168,6 +202,84 @@ def check(spec: Spec, page_count: int) -> list[str]:
             elif other not in ids:
                 failures.append(f"{part.id} depends on {other}, which does not exist")
     return failures
+
+
+def points_printed(text: str) -> set[Decimal]:
+    """The point values `text` prints: each number followed by "points", "pts" or
+    "marks", or the singular. A number inside a question, as the 15 of "a 15 m
+    track", is none."""
+    return {Decimal(value) for value in POINT_VALUE.findall(text)}
+
+
+def confirmed_items(
+    results: Sequence[PageParse], pages: Sequence[render.Page]
+) -> tuple[list[PageParse], list[str]]:
+    """`results` with each item's `points` kept only where the page's text layer
+    prints that number as a point value inside the item's band, from `MARGIN`
+    above it down to the line where the next item starts; and one line for each
+    value taken away. So on a page with a text layer, a number the model made up
+    or took from inside a question sets no points. A page without one, such as a
+    scan, has only the model's own copy of the item's text to check against."""
+    kept: list[PageParse] = []
+    notes: list[str] = []
+    for page_number, (found, page) in enumerate(zip(results, pages, strict=True), 1):
+        items: list[PageItem] = []
+        for item in found.items:
+            low, high = item.band[0] - MARGIN, item.band[1]
+            layer = " ".join(s.text for s in page.text if low <= s.box[1] < high)
+            printed = points_printed(layer if page.text else item.text)
+            if item.points is not None and item.points not in printed:
+                notes.append(
+                    f"Page {page_number}: the parser read a point value of"
+                    f" {shortest(item.points)} that the page does not print there as"
+                    " one. It is not applied."
+                )
+                item = item.model_copy(update={"points": None})
+            items.append(item)
+        kept.append(found.model_copy(update={"items": items}))
+    return kept, notes
+
+
+def with_confirmed_points(
+    spec: Spec, confirmed: Sequence[PageParse], notes: Sequence[str]
+) -> Spec:
+    """`spec` with only the printed points whose value a `confirmed` item carries,
+    and that no more problems or parts are given than items carry it: a question's
+    value copied to each of its parts is given to none. Also `notes` and one line
+    for each value taken away, and the assignment's printed total where the pages
+    that read one agree on it."""
+    read = Counter(i.points for found in confirmed for i in found.items)
+    given: defaultdict[Decimal, list[str]] = defaultdict(list)
+    for target, value in dict.fromkeys(
+        (p.target, p.points) for p in spec.printed_points
+    ):
+        given[value].append(target)
+    notes = list(notes)
+    for value, targets in given.items():
+        if not read[value]:
+            notes += [
+                f"{target}: the parser gave it {shortest(value)} points, a value it"
+                " read on no page. It is not applied."
+                for target in targets
+            ]
+        elif len(targets) > read[value]:
+            notes.append(
+                f"{', '.join(targets)}: the parser gave {shortest(value)} points to"
+                " each, and the blank prints that value fewer times. None is"
+                " applied."
+            )
+    totals = {found.total_points for found in confirmed} - {None}
+    update = {
+        "printed_points": [
+            PrintedPoints(target=target, points=value)
+            for value, targets in given.items()
+            if 0 < len(targets) <= read[value]
+            for target in targets
+        ],
+        "unconfirmed_points": list(dict.fromkeys(notes)),
+        "printed_total": totals.pop() if len(totals) == 1 else None,
+    }
+    return spec.model_copy(update=update)
 
 
 def missing_numbers(spec: Spec) -> list[int]:
@@ -247,7 +359,7 @@ def with_text_bands(
             bottom = min(below, default=end)
             if top < bottom:  # as a Band must be
                 parts[i] = parts[i].model_copy(update={"band": [top, bottom]})
-    return Spec(parts=parts)
+    return spec.model_copy(update={"parts": parts})
 
 
 def _problem(part_id: str) -> int:

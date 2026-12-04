@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 from collections.abc import Callable
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -31,8 +32,8 @@ from autograder2.prepare.key import load_key, part_hash, save_key
 from autograder2.prepare.verify import Trial, Verification
 from autograder2.schemas.common import DiagramElement
 from autograder2.schemas.key import Answer, Key
-from autograder2.schemas.spec import CHOICE_TYPES
-from autograder2.workspace import Workspace, read_model
+from autograder2.schemas.spec import CHOICE_TYPES, Spec
+from autograder2.workspace import Workspace, read_model, write_model
 from tests.fixture_truth import FIXTURES
 from tests.fixture_truth import answer as filled
 from tests.pinned import KEY_MODELS
@@ -212,7 +213,10 @@ def test_key_verify_of_the_truth_key_moves_no_part_hash(
     workspace = Workspace(Path("ws"))
     workspace.spec_json.parent.mkdir(parents=True)
     shutil.copy(FIXTURES / "blank.pdf", workspace.blank_pdf)
-    shutil.copy(FIXTURES / "spec.json", workspace.spec_json)
+    # The fixtures' spec, with a total the blank might print: no call is given it.
+    spec = read_model(FIXTURES / "spec.json", Spec)
+    total = {"printed_total": Decimal(20)}
+    write_model(workspace.spec_json, spec.model_copy(update=total))
     write_lock(workspace.config_lock_toml, Lock(profile="balanced", models=KEY_MODELS))
     # As a key solved once was written: every part unverified.
     once = [p.model_copy(update={"state": "unverified"}) for p in TRUTH.parts]
@@ -232,4 +236,9 @@ def test_key_verify_of_the_truth_key_moves_no_part_hash(
         result.output.splitlines()[0] == "States: 9 verified, 0 refereed, 0 unverified"
     )
     assert workspace.verification_md.read_text().count("Referee: not asked") == 6
+    assert (
+        "\n\nPrinted points that need a look:\n\n- The blank prints a total of 20"
+        " points, and the key's points add up to 16.\n"
+        in workspace.verification_md.read_text()
+    )
     assert_every_rubric_passes(workspace, result.output)

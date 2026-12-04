@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+from collections.abc import Callable, Sequence
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -19,11 +20,13 @@ from autograder2.prepare.parse import (
     PageParse,
     SpecError,
     check,
+    confirmed_items,
     missing_numbers,
     parse,
+    points_printed,
     with_text_bands,
 )
-from autograder2.schemas.common import ResponseType
+from autograder2.schemas.common import PrintedPoints, ResponseType
 from autograder2.schemas.spec import Part, Spec
 from autograder2.workspace import Workspace
 from tests.fixture_truth import FIXTURES
@@ -250,21 +253,81 @@ def test_each_band_of_the_vector_blank_starts_at_its_printed_label() -> None:
             assert p.band[1] >= max(s.box[3] for s in text)
 
 
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        ("21. (10 points) A cart rolls down a ramp from rest.", ["10"]),
+        ("(b) [4 marks] Find the speed. (c) [1 mark] Name its unit.", ["4", "1"]),
+        ("3. 2.5 pts Name the unit. 4. 3 PTS. Name another.", ["2.5", "3"]),
+        ("(1 point) A cart rolls 15 m along a track in 3 s.", ["1"]),
+        # Numbers inside the question, and one whose digits are not all there.
+        ("A cart rolls along a 15 m track past 3 marked posts.", []),
+        ("The prize is 1,000 points.", []),
+    ],
+    ids=["points", "marks", "pts", "beside others", "none", "cut number"],
+)
+def test_a_point_value_is_a_number_printed_with_its_unit(
+    text: str, values: list[str]
+) -> None:
+    assert points_printed(text) == {Decimal(v) for v in values}
+
+
+def test_an_item_keeps_only_a_point_value_printed_in_its_band() -> None:
+    # The text layer prints "(10 points)" on question 1's line and "(7 points)" on
+    # question 3's, which is where question 2's band ends.
+    page = blank_page(
+        [("1. (10 points)", 0.1, 0.1), ("2.", 0.3, 0.1), ("3. (7 points)", 0.5, 0.1)]
+    )
+
+    def read(label: str, band: list[float], text: str, points: int | None) -> PageItem:
+        update = {"text": text, "points": None if points is None else Decimal(points)}
+        return item(label, band=band).model_copy(update=update)
+
+    found = PageParse(
+        items=[
+            read("1.", [0.12, 0.3], "Find the force.", 10),  # its band starts low
+            read("2.", [0.3, 0.5], "Find the length of the 15 m track.", 15),
+            read("2.", [0.3, 0.5], "Find it.", 7),  # the next question's value
+            read("3.", [0.5, 0.6], "[4 marks] Find it.", 4),  # only in its own text
+            read("4.", [0.7, 0.75], "Find it.", None),
+        ],
+        shared_stems=[],
+    )
+
+    # The second page has no text layer, so an item's own text is all there is.
+    kept, notes = confirmed_items([found, found], [page, blank_page([])])
+
+    assert [i.points for i in kept[0].items] == [10, None, None, None, None]
+    assert [i.points for i in kept[1].items] == [None, None, None, 4, None]
+    assert notes == [
+        f"Page {page_number}: the parser read a point value of {value} that the page"
+        " does not print there as one. It is not applied."
+        for page_number, value in [(1, 15), (1, 7), (1, 4), (2, 10), (2, 15), (2, 7)]
+    ]
+
+
 class Server:
     """OpenRouter for a three-page blank whose page n prints `PAGE n` and the
     problems `first[n]` on a first reading and `again[n]` on a re-read (the same
-    as the first unless given). The stitch makes one part per item, with its home
-    page moved down by `shift`."""
+    as the first unless given), each read as `read` makes of its label. The first
+    page reports `total` as the assignment's printed total. The stitch makes one
+    part per item, with its home page moved down by `shift`, and gives each item's
+    point value to its part, then the values it `invented`."""
 
     def __init__(
         self,
         first: dict[int, list[str]],
         again: dict[int, list[str]] | None = None,
         shift: int = 0,
+        read: Callable[[str], PageItem] | None = None,
+        total: Decimal | None = None,
+        invented: Sequence[PrintedPoints] = (),
     ) -> None:
         self.first, self.again, self.shift = first, again or {}, shift
+        self.read, self.total, self.invented = read or item, total, invented
         self.page_reads: list[tuple[int, list[str]]] = []
         self.stitches = 0
+        self.stitched_points: list[str | None] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
@@ -276,17 +339,30 @@ class Server:
             if len(texts) == 1:
                 printed = self.first[page]
             return self.reply(
-                PageParse(items=[item(x) for x in printed], shared_stems=[])
+                PageParse(
+                    items=[self.read(x) for x in printed],
+                    shared_stems=[],
+                    total_points=self.total if page == 1 else None,
+                )
             )
         self.stitches += 1
         read = json.loads(texts[0])["results"]
+        items = [(r["page"], i) for r in read for i in r["items"]]
+        self.stitched_points = [i["points"] for _, i in items]
         return self.reply(
             Spec(
                 parts=[
-                    part(f"Q{i['label'][0]}", i["label"][0], r["page"] + self.shift)
-                    for r in read
-                    for i in r["items"]
-                ]
+                    part(f"Q{i['label'][0]}", i["label"][0], page + self.shift)
+                    for page, i in items
+                ],
+                printed_points=[
+                    *(
+                        PrintedPoints(target=f"Q{i['label'][0]}", points=i["points"])
+                        for _, i in items
+                        if i["points"] is not None
+                    ),
+                    *self.invented,
+                ],
             )
         )
 
@@ -318,11 +394,12 @@ def item(
     )
 
 
-def three_page_blank(workspace: Workspace) -> None:
+def three_page_blank(workspace: Workspace, first: str = "") -> None:
+    """Each page prints its number, and the first page `first` after it."""
     workspace.blank_pdf.parent.mkdir(parents=True)
     pdf = canvas.Canvas(str(workspace.blank_pdf))
     for number in (1, 2, 3):
-        pdf.drawString(72, 720, f"PAGE {number}")
+        pdf.drawString(72, 720, f"PAGE {number} {first if number == 1 else ''}")
         pdf.showPage()
     pdf.save()
 
@@ -331,9 +408,9 @@ async def no_sleep(seconds: float) -> None:
     pass
 
 
-def run_parse(tmp_path: Path, server: Server) -> Spec:
+def run_parse(tmp_path: Path, server: Server, first: str = "") -> Spec:
     workspace = Workspace(tmp_path / "ws")
-    three_page_blank(workspace)
+    three_page_blank(workspace, first)
 
     async def main() -> Spec:
         async with Gateway(
@@ -408,6 +485,89 @@ def test_a_re_read_that_drops_an_item_is_not_used(
         Workspace(tmp_path / "ws").key_page_json(2).read_bytes()
     )
     assert [i.label for i in page_2.items] == kept
+
+
+def test_a_printed_value_reaches_the_spec_only_if_a_page_prints_it(
+    tmp_path: Path,
+) -> None:
+    # The first page prints "(10 points)" in the band of its problem.
+    texts = {
+        "1.": ("(10 points) Find it.", 10),
+        "2.": ("Find the length of the 15 m track.", 15),  # no point value
+        "3.": ("Find it.", None),
+    }
+
+    def read(label: str) -> PageItem:
+        text, points = texts[label]
+        update = {"text": text, "points": None if points is None else Decimal(points)}
+        return item(label).model_copy(update=update)
+
+    server = Server(
+        {1: ["1."], 2: ["2."], 3: ["3."]},
+        read=read,
+        total=Decimal(32),
+        invented=[PrintedPoints(target="Q3", points=Decimal(7))],
+    )
+
+    spec = run_parse(tmp_path, server, "(10 points)")
+
+    # The stitch is not shown the value the page does not print.
+    assert server.stitched_points == ["10", None, None]
+    assert spec.printed_points == [PrintedPoints(target="Q1", points=Decimal(10))]
+    assert spec.unconfirmed_points == [
+        "Page 2: the parser read a point value of 15 that the page does not print"
+        " there as one. It is not applied.",
+        "Q3: the parser gave it 7 points, a value it read on no page. It is not"
+        " applied.",
+    ]
+    assert spec.printed_total == 32
+    workspace = Workspace(tmp_path / "ws")
+    assert Spec.model_validate_json(workspace.spec_json.read_bytes()) == spec
+    # What was read on the page is stored as it was read.
+    page_2 = PageParse.model_validate_json(workspace.key_page_json(2).read_bytes())
+    assert [i.points for i in page_2.items] == [15]
+
+
+def test_a_value_given_to_more_places_than_print_it_is_given_to_none(
+    tmp_path: Path,
+) -> None:
+    # One "(10 points)" is printed, and the stitch gives 10 to two problems, as when
+    # it copies a question's value to each of its parts.
+    def read(label: str) -> PageItem:
+        first = label == "1."
+        update = {
+            "text": "(10 points) Find it." if first else "Find it.",
+            "points": Decimal(10) if first else None,
+        }
+        return item(label).model_copy(update=update)
+
+    ten = Decimal(10)
+    server = Server(
+        {1: ["1."], 2: ["2."], 3: ["3."]},
+        read=read,
+        # Q1's value twice is one value; Q2's is one more than is printed.
+        invented=[
+            PrintedPoints(target="Q2", points=ten),
+            PrintedPoints(target="Q1", points=ten),
+        ],
+    )
+
+    spec = run_parse(tmp_path, server, "(10 points)")
+
+    assert spec.printed_points == []
+    assert spec.unconfirmed_points == [
+        "Q1, Q2: the parser gave 10 points to each, and the blank prints that value"
+        " fewer times. None is applied."
+    ]
+
+
+def test_a_spec_without_printed_points_reads_as_one_that_found_none() -> None:
+    # As spec.json was written before the parse read them.
+    spec = Spec.model_validate_json((FIXTURES / "spec.json").read_bytes())
+
+    assert (spec.printed_points, spec.unconfirmed_points, spec.printed_total) == (
+        *([], [], None),
+    )
 
 
 def test_a_spec_that_fails_is_saved_for_correction_and_raises(tmp_path: Path) -> None:

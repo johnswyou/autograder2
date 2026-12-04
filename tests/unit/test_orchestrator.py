@@ -291,7 +291,10 @@ def test_run_prepares_then_grades(
     assert calls == [
         (
             "prepare",
-            (Path("b.pdf"), None, None, "economy", Path("r.csv"), False, Path("ws")),
+            (
+                *(Path("b.pdf"), None, None, False, "economy"),
+                *(Path("r.csv"), False, Path("ws")),
+            ),
         ),
         ("grade", (Workspace(Path("ws")), Path("subs"), Path("r.csv"))),
     ]

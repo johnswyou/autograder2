@@ -26,19 +26,30 @@ The parser reads each page of the blank and lists its problems, their parts, and
 
 The workspace is `practice-set-3.autograder2`, beside the PDF, unless you give `--workspace DIR`. Points:
 
-- Given neither option below, each part is worth the points of its criteria.
-- `--total POINTS` shares a total among all parts, in proportion to their criteria's points.
-- `--page-points P1,P2,...` gives each page of the blank its maximum, shared among the parts printed on it.
+- Where the blank prints point values, such as "(10 points)" beside a problem or "[4 marks]" beside a part, a new key takes them. A problem's value is its maximum, shared among its parts in proportion to their criteria's points. A part's own value is its maximum, and comes out of its problem's. A part with no printed value on it or on its problem is worth the points of its criteria.
+- Where the blank prints none, each part is worth the points of its criteria.
+- `--total POINTS` shares a total among all parts, in proportion to their criteria's points. It replaces the printed values.
+- `--page-points P1,P2,...` gives each page of the blank its maximum, shared among the parts printed on it. It replaces the printed values.
+- `--ignore-printed-points` leaves the printed values out, so that each part is worth the points of its criteria. On a workspace whose key applies printed values, it takes them out again.
 
-Under either option, points are shared in whole steps of `point_step`, so two parts of equal weight can differ by one step, and a part given a single step scores nothing below half of its criteria's points and all of it from half up.
+Wherever points are shared, they are shared in whole steps of `point_step`, so two parts of equal weight can differ by one step, and a part given a single step scores nothing below half of its criteria's points and all of it from half up.
 
-Until you set them, with one of these options or by hand, the points of each part are the model's choice. On a workspace that has a key already, `--total` or `--page-points` sets its points and changes nothing else, with no model call. `prepare` has no dry run, and its help lists neither `--dry-run` nor `--roster`: `autograder2 run BLANK.pdf SUBMISSIONS --dry-run` estimates both steps, and a roster matters only to grading. A `prepare` that was stopped is run again: the key's Markdown files are written at its end.
+`prepare` prints the printed values it applied, and one line for each value it left out:
+
+- a value the parser read that the page does not print as one. A number counts as a point value only where "points", "pts" or "marks" follows it, so "[4]" alone is not read. The check reads the PDF's own text; a scanned page has none, and there the check has only the parser's copy of the text to go by;
+- a value the parser gave to more problems or parts than the blank prints it for;
+- a value that is not a multiple of `point_step`, or that has fewer steps than the parts that share it;
+- a problem's value that does not fit the values printed on its own parts. The parts' values are then applied and the problem's is not.
+
+It also prints a line when the blank prints a total for the whole assignment and the key's points do not add up to it; the total itself is never applied. `verification.md` lists the same lines under "Printed points that need a look". A value printed once for several questions, such as "2 points each", is not read. Check the "Total points" lines that `prepare` prints against the blank.
+
+Until you set them, with one of these options or by hand, the points of each part with no printed value are the model's choice. On a workspace that has a key already, `--total` or `--page-points` sets its points, and `--ignore-printed-points` takes printed values out of it; nothing else changes, and no model is called. Printed values are applied only when the key is first written. Afterwards they are the `printed` list of the `points` block at the end of `key.yaml`, where each entry names a problem or part as its `target` and gives its `points`; you can edit that list by hand. `prepare` has no dry run, and its help lists neither `--dry-run` nor `--roster`: `autograder2 run BLANK.pdf SUBMISSIONS --dry-run` estimates both steps, and a roster matters only to grading. A `prepare` that was stopped is run again: the key's Markdown files are written at its end.
 
 ### Between the steps: read and correct the key
 
 Read these files in the workspace's `key/` folder before you grade:
 
-- `verification.md`: how each part was checked, both answers, and the referee's reason. Its first lines name the parts that need a look.
+- `verification.md`: how each part was checked, both answers, and the referee's reason. Its first lines name the parts that need a look, and the printed point values that were left out.
 - `rubric.md`: each part's criteria and points. A rubric can split one answer into several criteria, so that a correct answer put in other words loses a point. Read it before grading.
 - `solutions.md`: the key's solution of each part.
 - `key.yaml`: the key itself, the one file you edit.
@@ -155,7 +166,7 @@ All in the workspace's `out/` folder, rebuilt after every grade, review or corre
 
 - **`scores_by_problem.csv`**: a row per student. Columns: `student`; one per problem (Q1, Q2, ...); `total`; `maximum`; `status`; `open_flags`, the number of open flags on the student, counting those on the key and low ones. An empty cell means a part of that problem has no score; `total` adds only what was scored.
 - **`scores_by_page.csv`**: `student`, then one column per page of the blank (`page 1`, `page 2`, ...). A part's points count on the page where it is printed, wherever the student wrote the answer.
-- **`scores_detail.csv`**: a row per student and criterion: `student`, `part`, `criterion`, `awarded`, `points`, and `rationale`, the grader's reason or why the part has no score. Always in the criteria's own points, even under `--total` or `--page-points`.
+- **`scores_detail.csv`**: a row per student and criterion: `student`, `part`, `criterion`, `awarded`, `points`, and `rationale`, the grader's reason or why the part has no score. Always in the criteria's own points, even under `--total`, `--page-points` or printed points.
 - The three CSV files begin with a byte-order mark, so that a spreadsheet reads them as UTF-8.
 - **`feedback/<student>.md`**: the student's total, each problem and part with its points, and under each part the grader's feedback on each criterion that lost points, or why the part has no score yet. The title is the workspace's folder name without `.autograder2`, so name the workspace after the assignment. The feedback is the grader's own words: read it before you send it.
 - **`review.md`**: the review list. First the parts of the key with an open flag; then each student's flagged parts, high severity first and then by the points at stake; for each, its flags, the proposed score, the reader's copy of the answer, and links to the crops and stored files. Then corrections not applied, reviews out of date, entries closed by review, and the blocks the mapper set aside.

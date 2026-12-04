@@ -92,8 +92,11 @@ from autograder2.prepare.key import (
     page_points,
     part_hash,
     point_problems,
+    printed_constraint,
+    printed_notes,
     save_key,
     spec_point_problems,
+    under,
     write_markdown,
     yaml_reader,
 )
@@ -247,7 +250,8 @@ def _page_points(text: str) -> PointConstraint:
     return PointConstraint(pages=[_point_value(value) for value in text.split(",")])
 
 
-# Options on `run` and `prepare`. Given neither, the key's points stay as they are.
+# Options on `run` and `prepare`. Given neither, a new key takes the point values
+# printed on the blank, and the points of a key that exists stay as they are.
 Total = Annotated[
     PointConstraint | None,
     typer.Option(
@@ -260,6 +264,13 @@ PagePoints = Annotated[
         parser=_page_points,
         metavar="P1,P2,...",
         help="Points of each page of the blank, in page order.",
+    ),
+]
+IgnorePrinted = Annotated[
+    bool,
+    typer.Option(
+        "--ignore-printed-points",
+        help="Do not apply the point values printed on the blank.",
     ),
 ]
 ProfileOption = Annotated[
@@ -335,6 +346,7 @@ def run(
     submissions: Submissions,
     total: Total = None,
     page_points: PagePoints = None,
+    ignore_printed_points: IgnorePrinted = False,
     profile: ProfileOption = None,
     roster: Roster = None,
     dry_run: DryRun = False,
@@ -355,7 +367,16 @@ def run(
         _unreadable(submissions, error)
     if not given:
         _no_pdf(submissions)
-    prepare(blank, total, page_points, profile, roster, False, workspace)
+    prepare(
+        blank,
+        total,
+        page_points,
+        ignore_printed_points,
+        profile,
+        roster,
+        False,
+        workspace,
+    )
     _grade(ws, submissions, roster, dry_run=False)
 
 
@@ -364,14 +385,18 @@ def prepare(
     blank: Blank,
     total: Total = None,
     page_points: PagePoints = None,
+    ignore_printed_points: IgnorePrinted = False,
     profile: ProfileOption = None,
     # Hidden: `run` passes them on, and prepare ignores the one and refuses the other.
     roster: Annotated[Path | None, typer.Option(hidden=True)] = None,
     dry_run: Annotated[bool, typer.Option("--dry-run", hidden=True)] = False,
     workspace: WorkspaceDir = None,
 ) -> None:
-    """Build the key only. On a workspace that has one, --total or --page-points
-    sets its points and changes nothing else, with no model call."""
+    """Build the key only. A new key takes the point values printed on the blank,
+    unless --total, --page-points or --ignore-printed-points is given. On a
+    workspace that has a key, --total or --page-points sets its points, and
+    --ignore-printed-points takes printed points out of it; nothing else changes,
+    and no model is called."""
     points = _constraint(total, page_points)
     ws = _workspace(blank, workspace)
     keep_out_of_git(ws)  # a workspace that exists; a new one once the blank is in
@@ -453,14 +478,20 @@ def prepare(
         loaded, problems = examine(ws.key_yaml, spec)
         if loaded is None:
             _does_not_load(ws.key_yaml)
-        if points is not None:
+        # Declining the printed points takes them out of a key that applies them.
+        declined = bool(
+            ignore_printed_points
+            and loaded.points
+            and loaded.points.printed is not None
+        )
+        if points is not None or declined:
             loaded = loaded.model_copy(update={"points": points})
         problems += _point_problems(ws, loaded)
         for problem in problems:
             typer.echo(problem)
         if problems:
             _fail(f"{ws.key_yaml} has problems and is left as it is.")
-        if points is None:
+        if points is None and not declined:
             typer.echo(f"{ws.key_yaml} has no problem and is left as it is.")
             return
         try:
@@ -468,9 +499,13 @@ def prepare(
             write_markdown(ws, loaded)
         except (OSError, KeyFileError) as error:
             _fail(str(error))
+        done = (
+            f"Took the printed points out of {ws.key_yaml}"
+            if points is None
+            else f"Set the points of {ws.key_yaml} to {constraint_text(points)}"
+        )
         typer.echo(
-            f"Set the points of {ws.key_yaml} to {constraint_text(points)}, and"
-            f" wrote {ws.solutions_md.name} and {ws.rubric_md.name} again."
+            f"{done}, and wrote {ws.solutions_md.name} and {ws.rubric_md.name} again."
         )
         _points(loaded)
         return
@@ -479,12 +514,17 @@ def prepare(
         _fail("\n".join(found))
     try:
         key, record = asyncio.run(_key(ws, config, lock, api_key, spec))
+        printed = points is None and not ignore_printed_points
+        if printed:  # the values that can be used; `printed_notes` names the others
+            step = key.policies.point_step
+            points, _ = printed_constraint(spec.printed_points, key.parts, step)
         key = key.model_copy(update={"points": points})
         if found := _point_problems(ws, key):
             _fail("\n".join(found))
+        notes = printed_notes(spec, key) if printed else []
         save_key(ws.key_yaml, key)
         write_markdown(ws, key)
-        _write_verification(ws, record, key)
+        _write_verification(ws, record, key, notes)
     except (
         OSError,
         StageError,
@@ -499,6 +539,18 @@ def prepare(
         f"Wrote {ws.key_yaml}, {ws.solutions_md.name}, {ws.rubric_md.name},"
         f" {ws.verification_md.name} and {ws.verification_json.name}"
     )
+    if printed and key.points is not None:
+        applied = key.points.printed or []
+        named = ", ".join(f"{p.target} {number(p.points)}" for p in applied)
+        rest = sum(
+            not any(under(part.id, p.target) for p in applied) for part in key.parts
+        )
+        typer.echo(
+            f"Applied the printed points: {named}. Parts with none printed, which"
+            f" keep their weights: {rest}."
+        )
+    for note in notes:
+        typer.echo(note)
     _points(key)
 
 
@@ -579,9 +631,12 @@ def _pinned_as_set(ws: Workspace, config: Config, lock: Lock) -> None:
         )
 
 
-def _write_verification(ws: Workspace, record: Verification, key: Key) -> None:
+def _write_verification(
+    ws: Workspace, record: Verification, key: Key, printed: Sequence[str]
+) -> None:
+    """Write both verification files; `printed` is `printed_notes`' lines."""
     write_model(ws.verification_json, record)
-    ws.verification_md.write_text(verification_md(record, key), "utf-8")
+    ws.verification_md.write_text(verification_md(record, key, printed), "utf-8")
 
 
 def _states(ws: Workspace, key: Key, record: Verification) -> int:
@@ -893,7 +948,7 @@ def key_verify(workspace: KeyWorkspace) -> None:
     try:
         save_key(ws.key_yaml, verified)
         write_markdown(ws, verified)
-        _write_verification(ws, record, verified)
+        _write_verification(ws, record, verified, printed_notes(spec, verified))
     except (OSError, KeyFileError) as error:
         _fail(str(error))
     failed = _states(ws, verified, record)

@@ -35,6 +35,14 @@ CriterionId = Annotated[
     str, StringConstraints(pattern=r"^Q[1-9][0-9]*(\.[a-z]+)*\.c[1-9][0-9]*$")
 ]
 
+
+# A point value printed on the blank: for a whole problem ("Q21"), or for one part
+# or the sub-parts below it ("Q21.a").
+class PrintedPoints(Schema):
+    target: PartId
+    points: Points
+
+
 # A student's name made safe to use as a directory name.
 StudentKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
 

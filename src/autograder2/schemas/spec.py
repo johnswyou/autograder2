@@ -2,9 +2,17 @@
 
 from typing import Annotated
 
-from pydantic import AfterValidator, PositiveInt
+from pydantic import AfterValidator, ConfigDict, PositiveInt
+from pydantic.json_schema import SkipJsonSchema
 
-from autograder2.schemas.common import Box, PartId, ResponseType, Schema
+from autograder2.schemas.common import (
+    Box,
+    PartId,
+    Points,
+    PrintedPoints,
+    ResponseType,
+    Schema,
+)
 
 
 def _check_band(band: list[float]) -> list[float]:
@@ -41,4 +49,18 @@ class Part(Schema):
 
 
 class Spec(Schema):
+    # A spec written before the parse read printed points has none of the fields
+    # after `parts`. The stitch is still asked for `printed_points`.
+    model_config = ConfigDict(
+        json_schema_mode_override="serialization",
+        json_schema_serialization_defaults_required=True,
+    )
+
     parts: list[Part]
+    # The point values printed on the blank that the parse found printed there.
+    printed_points: list[PrintedPoints] = []
+    # Set by the parse, never asked of a model: one line for each point value the
+    # parser read and the parse did not find printed, and the total the blank prints
+    # for the whole assignment, which is only ever compared with the key's.
+    unconfirmed_points: SkipJsonSchema[list[str]] = []
+    printed_total: SkipJsonSchema[Points | None] = None
