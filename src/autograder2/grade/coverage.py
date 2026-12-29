@@ -1,11 +1,13 @@
 """Work that no part claims, found in code with no model call.
-On a slide export every student's page k is the same slide, so
-the class itself gives each page's background, and a student's ink is where their
-page is darker than it. Ink that no region of the student's map claims (an entry, a
-set-aside block or a name, each grown by the read stage's margin) raises
-`unclaimed_work` on the student, naming the page, where it is dense; so does a
-block the mapper set aside while a part has no response. Nothing here changes a
-score, a map or a reading, or sends a request.
+A student's ink is where their page is darker than the page was before they
+worked on it. A page of the blank page's size that holds its print is that page,
+and the blank is what it was. Where every student's page k is one picture, as
+in an export from a slide tool, the class itself gives the background. A scan or
+a photograph lines up with neither, pixel for pixel, and is not compared. Ink that
+no region of the student's map claims (an entry, a set-aside block or a name, each
+grown by the read stage's margin) raises `unclaimed_work` on the student, naming
+the page, where it is dense; so does a block the mapper set aside while a part has
+no response. Nothing here changes a score, a map or a reading, or sends a request.
 
 `check_class` runs in `grade` and `run` once the class is mapped. Beside each
 student's map it stores `coverage.json`, tied to the map by its digest, and the
@@ -20,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageFilter
 from pydantic import ValidationError
 
 from autograder2.grade.read import MARGIN, WHITE_LEVEL, digest
@@ -53,12 +55,19 @@ NEARLY = 0.1
 # same place 0.079, a slide shifted by one pixel 0.163 and more.
 LIGHTER = 0.12
 PRINT = 128
+# So is a page dark, as print is, on more than BESIDE of the pixels next to the
+# print all but one of the comparable pages have: where the pages of a class sit a
+# pixel or more apart, each one's print runs past the print they share. On the real
+# slide exports a student's page reached 0.09 of them, where a photo was pasted
+# over part of the print; drawn scans of white paper moved by one or two pixels,
+# 0.22 and more.
+BESIDE = 0.15
 # Leftover ink is judged in square cells of CELL pixels; a cell with DENSE of it ink
 # raises the flag. A stroke w pixels wide fills at most 1.41 w / CELL of a cell, so
 # no lone stroke up to 3 px wide does.
 CELL = 40
 DENSE = 0.125
-FEWEST = 3  # comparable students a page needs
+FEWEST = 3  # comparable students a page needs, when the class gives the background
 # The background is a pixel's k-th lightest value, k = min(LIGHTEST, n - 2): two
 # students whose pages are lighter there (white over the print) cannot move it.
 LIGHTEST = 3
@@ -66,10 +75,16 @@ LIGHTEST = 3
 # between the lines and words of a response.
 REACH = 2
 NAMED = 0.5  # a block set aside at least this much inside a name region is that name
+# A class's background shows the print of the blank's page, drawn at its own size:
+# of the page, at least SHARED of the share the blank's print takes of the blank.
+# Where it shows less, the pages do not line up (scans of the printed page, each
+# moved its own way), and their own print would be taken for ink. Over the 25 real
+# classes measured, slide exports with the page in the upper half of a tall slide,
+# the print all but one of a class's pages share was 0.42 to 0.67 of it; drawn
+# scans moved by 4 pixels or more and turned showed under 0.2 in a class of three.
+SHARED = 0.2
 
-type Reason = Literal[
-    "few comparable", "not classkick", "other rendering", "unreadable", "check failed"
-]
+type Reason = Literal["few comparable", "other rendering", "unreadable", "check failed"]
 
 # The flags' details and the report's lines, in fixed words.
 LEFTOVER = (
@@ -86,17 +101,19 @@ ASIDE_INTRO = (
 )
 NO_IMAGE = "(no image: the check made none for this map)"
 COMPARED = (
-    "Student pages compared with their class's own background: {compared} of"
-    " {pages}. Students with dense ink that no region of their map claims"
-    " (`unclaimed_work`): {flagged}."
+    "Student pages compared with the blank's page or with their class's own"
+    " background: {compared} of {pages}. Students with dense ink that no region of"
+    " their map claims (`unclaimed_work`): {flagged}."
 )
 NOT_COMPARED = (
     "Student pages not compared: {count}. On a page with fewer than three comparable"
-    " students, {few}; not a Classkick page, {other}; of another size than the"
-    " class's page, or differing from it over much of its paper or its print,"
-    " {rendering}; an image that cannot be read at the size ingest recorded,"
-    " {unreadable}; the check failed, its traceback in {log}, {failed};"
-    " not checked, with no map or a map changed since the check, {unchecked}."
+    " students, and not the blank's own page, {few}; lining up with neither the"
+    " blank's page nor the class's, as a scan, a photograph, a student's own paper"
+    " or a page of another size does not, or differing from it over much of its"
+    " paper or its print, {rendering}; an image that cannot be read at the size"
+    " ingest recorded, {unreadable}; the check failed, its traceback in {log},"
+    " {failed}; not checked, with no map or a map changed since the check,"
+    " {unchecked}."
 )
 BLOCKS = (
     "Blocks the mapper set aside, each listed in {review}: {blocks}. Students with"
@@ -109,13 +126,14 @@ def check_class(
     students: Sequence[IngestRecord],
     done: Callable[[], object] = lambda: None,
 ) -> None:
-    """Compare each page of the class with its background, one page image held at a
-    time, calling `done` as each page number is done, and store each mapped
-    student's coverage file and images, the earlier ones removed first. A student
-    with no map gets none but counts for the background. A page whose image cannot
-    be read is not compared, that page alone. When the check itself fails, the
-    failure goes to the run log and each student's file says so of every page, with
-    nothing else of the check kept."""
+    """Compare each page of the class with the blank's page or the class's
+    background, one page image held at a time beside the blank's, calling `done` as
+    each page number is done, and store each mapped student's coverage file and
+    images, the earlier ones removed first. A student with no map gets none but
+    counts for the background. A page whose image cannot be read is not compared,
+    that page alone. When the check itself fails, the failure goes to the run log
+    and each student's file says so of every page, with nothing else of the check
+    kept."""
     maps: dict[str, MapRecord] = {}
     for student in students:
         _clear(workspace, student.student_key)
@@ -164,68 +182,120 @@ def _compare(
     done: Callable[[], object],
 ) -> dict[str, list[CoveragePage]]:
     """Each mapped student's pages, page number by page number: why each was not
-    compared, or the patches of ink its map leaves, each patch's image saved."""
+    compared, or the patches of ink its map leaves, each patch's image saved. A
+    page of the blank page's size is compared with the blank, or is another
+    rendering; the pages of another size, with their class's background."""
     found: dict[str, list[CoveragePage]] = {key: [] for key in maps}
     for number in sorted({p.number for s in students for p in s.pages}):
-        here = [(s, p) for s in students for p in s.pages if p.number == number]
-        slides = [
-            (s.student_key, (p.width_px, p.height_px))
-            for s, p in here
-            if s.source_kind == "classkick"
-        ]
-        # The size most of the class's slides have; another is another rendering.
-        common = (
-            Counter(size for _, size in slides).most_common(1)[0][0]
-            if slides
-            else (0, 0)
+        sizes = {
+            s.student_key: (p.width_px, p.height_px)
+            for s in students
+            for p in s.pages
+            if p.number == number
+        }
+        paths = {key: workspace.student_page(key, number) for key in sizes}
+        reasons: dict[str, Reason] = {}
+        patches: dict[str, list[list[float]]] = {}
+        blank = _open(workspace.key_page(number))
+        size, printed = (0, 0), 0.0
+        if blank is not None:
+            size = blank.size
+            printed = _print(blank).histogram()[255] / (size[0] * size[1])
+            for key in (k for k in maps if sizes.get(k) == size):
+                found_on = _on_blank(workspace, key, maps[key], number, blank)
+                if isinstance(found_on, str):
+                    reasons[key] = found_on
+                else:
+                    patches[key] = found_on
+            del blank  # the class's pages are read one at a time
+        rest = {key: s for key, s in sizes.items() if s != size}
+        # The size most of these pages have; another is another rendering.
+        common = Counter(rest.values()).most_common(1)[0][0] if rest else size
+        reasons |= {key: "other rendering" for key, s in rest.items() if s != common}
+        background, why = _background(
+            {key: paths[key] for key in rest if key not in reasons}, common, printed
         )
-        reasons: dict[str, Reason] = {
-            s.student_key: "not classkick"
-            for s, _ in here
-            if s.source_kind != "classkick"
-        }
-        reasons |= {k: "other rendering" for k, size in slides if size != common}
-        paths = {
-            k: workspace.student_page(k, number) for k, _ in slides if k not in reasons
-        }
-        background, why = _background(paths, common)
         reasons |= why
-        for student, _ in here:
-            key = student.student_key
-            if (mapped := maps.get(key)) is None:
-                continue
-            patches: list[list[float]] = []
-            if background is not None and key not in reasons:
+        if background is not None:
+            for key in (k for k in rest if k in maps and k not in reasons):
                 with Image.open(paths[key]) as page:
-                    patches = _leftover(page, background, mapped, number)
-                    for n, patch in enumerate(patches, 1):
-                        _cut(
-                            page,
-                            patch,
-                            _turns(mapped, number),
-                            workspace.patch_png(key, number, n),
-                        )
+                    patches[key] = _patches(
+                        workspace, key, maps[key], number, page, background
+                    )
+        for key in (k for k in sizes if k in maps):
             found[key].append(
                 CoveragePage(
-                    number=number, not_compared=reasons.get(key), patches=patches
+                    number=number,
+                    not_compared=reasons.get(key),
+                    patches=patches.get(key, []),
                 )
             )
         done()
     return found
 
 
+def _on_blank(
+    workspace: Workspace,
+    student: str,
+    mapped: MapRecord,
+    number: int,
+    blank: Image.Image,
+) -> Reason | list[list[float]]:
+    """The patches of ink `mapped` leaves on the student's page `number`, which
+    ingest recorded at the size of `blank`, against that page of the blank; or why
+    the two are not compared."""
+    page = _open(workspace.student_page(student, number))
+    if page is None or page.size != blank.size:
+        return "unreadable"
+    if not shows(page, blank):
+        return "other rendering"
+    return _patches(workspace, student, mapped, number, page, blank)
+
+
+def _patches(
+    workspace: Workspace,
+    student: str,
+    mapped: MapRecord,
+    number: int,
+    page: Image.Image,
+    background: Image.Image,
+) -> list[list[float]]:
+    """The patches of ink `mapped` leaves on `page`, the student's page `number`,
+    against `background`, each patch's image saved."""
+    found = _leftover(page, background, mapped, number)
+    for n, patch in enumerate(found, 1):
+        path = workspace.patch_png(student, number, n)
+        _cut(page, patch, _turns(mapped, number), path)
+    return found
+
+
+def shows(page: Image.Image, blank: Image.Image) -> bool:
+    """Whether `page` is the page `blank` with work added: of its size, with ink on
+    no more than NEARLY of its paper, and lighter than it on no more than LIGHTER
+    of its print, as a scan or a photograph of the printed page is not."""
+    if page.size != blank.size:
+        return False
+    printed = _print(blank)
+    return _share(_ink(page, blank), _paper(blank)) <= NEARLY and not (
+        printed.getbbox() and _share(_ink(blank, page), printed) > LIGHTER
+    )
+
+
 def _background(
-    paths: Mapping[str, Path], size: tuple[int, int]
+    paths: Mapping[str, Path], size: tuple[int, int], blank_print: float
 ) -> tuple[Image.Image | None, dict[str, Reason]]:
     """The background of one page from the students' images of it at `paths`, all
-    recorded as `size`, and why each student not compared was not. Each image is
-    read three times, one at a time: for a first background of those that can be
+    recorded as `size`, and why each student not compared was not; `blank_print` is
+    the share of the blank's page its print takes, 0 with no such page. Each image
+    is read three times, one at a time: for a first background of those that can be
     read at that size; to keep those with little ink on its paper, whose background
-    is the one returned; and to leave out those lighter than it on much of the
-    print (the rest read once more when one is). Another rendering (a photo, a
-    scan), like a large shaded area, is darker than much of the slide's paper; one
-    shifted by a pixel is lighter along every printed line. None when fewer than
-    FEWEST are comparable."""
+    is the one returned; to leave out those lighter than it on much of the print;
+    and to leave out those dark beside much of its print (the rest read once more
+    each time one is left out). Another rendering (a photo, a scan), like
+    a large shaded area, is darker than much of the slide's paper; one shifted by a
+    pixel is lighter along every printed line, or darker beside it. None when fewer
+    than FEWEST are comparable, or when the background shows too little of the
+    blank's print for the pages to line up."""
     few: Reason = "few comparable"
     why: dict[str, Reason] = {}
 
@@ -266,10 +336,33 @@ def _background(
             why |= dict.fromkeys(lighter, "other rendering")
             kept = [k for k in kept if k not in lighter]
             top = _lightest(_load(paths[k]) for k in kept)
+    # Then, beside the print all but one of the pages left have: there, a page of
+    # the same rendering is light, but where its own student wrote. Strokes that
+    # some students share are no part of that print; a thin gap that two leave in
+    # it, white over the print, is closed. Again with the pages that leaving some
+    # out leaves, until none is left out.
+    while len(kept) >= FEWEST:
+        mine = _print(top[1]).filter(ImageFilter.MaxFilter(5))
+        mine = mine.filter(ImageFilter.MinFilter(5))
+        beside = ImageChops.subtract(mine.filter(ImageFilter.MaxFilter(3)), mine)
+        darker = {
+            k
+            for k in kept
+            if beside.getbbox() and _share(_print(_load(paths[k])), beside) > BESIDE
+        }
+        if not darker:
+            break
+        why |= dict.fromkeys(darker, "other rendering")
+        kept = [k for k in kept if k not in darker]
+        top = _lightest(_load(paths[k]) for k in kept)
     if len(kept) < FEWEST:
         why |= dict.fromkeys(kept, few)
         return None, why
-    return _kth(top, len(kept)), why
+    background = _kth(top, len(kept))
+    if _print(background).histogram()[255] < SHARED * blank_print * size[0] * size[1]:
+        why |= dict.fromkeys(kept, "other rendering")
+        return None, why
+    return background, why
 
 
 def _lightest(pages: Iterable[Image.Image]) -> list[Image.Image]:
@@ -562,7 +655,6 @@ def unclaimed_lines(
         NOT_COMPARED.format(
             count=pages - why[None],
             few=why["few comparable"],
-            other=why["not classkick"],
             rendering=why["other rendering"],
             unreadable=why["unreadable"],
             log=log,

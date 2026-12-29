@@ -164,7 +164,7 @@ def workspace_with(
     root: Path,
     pages: list[Image.Image],
     blank: list[Image.Image] = [],  # noqa: B006 (never changed)
-    kind: Literal["classkick", "other"] = "classkick",
+    kind: Literal["slide_export", "other"] = "slide_export",
 ) -> Workspace:
     """A workspace holding the blank's page images and one ingested student."""
     workspace = Workspace(root / "ws")
@@ -185,7 +185,7 @@ def workspace_with(
                 number=number,
                 width_px=image.width,
                 height_px=image.height,
-                slide_number=number if kind == "classkick" else None,
+                slide_number=number if kind == "slide_export" else None,
                 native_ppi=None,
             )
             for number, image in enumerate(pages, 1)
@@ -693,12 +693,12 @@ def test_every_page_finishes_before_one_page_s_error_is_raised(tmp_path: Path) -
 
 @pytest.mark.parametrize(
     ("kind", "blank_pages", "images"),
-    [("classkick", 1, {100: 2, 120: 1}), ("other", 2, {100: 1, 120: 1})],
-    ids=["slide export, blank of one page", "other PDF"],
+    [("slide_export", 1, {100: 2, 120: 1}), ("other", 2, {100: 1, 120: 1})],
+    ids=["slide export, blank of one page", "other PDF, not the blank's pages"],
 )
-def test_a_page_gets_the_untouched_blank_page_only_on_a_slide_export(
+def test_a_page_gets_the_untouched_blank_page_where_an_export_says_which_slide_it_is(
     tmp_path: Path,
-    kind: Literal["classkick", "other"],
+    kind: Literal["slide_export", "other"],
     blank_pages: int,
     images: dict[int, int],
 ) -> None:
@@ -710,5 +710,35 @@ def test_a_page_gets_the_untouched_blank_page_only_on_a_slide_export(
 
     sent = {r["images"][0].width: r["images"] for r in mapper.of("Inventory")}
     assert {width: len(shown) for width, shown in sent.items()} == images
-    if kind == "classkick":
+    if kind == "slide_export":
         assert sent[100][1].size == blank[0].size
+
+
+def test_a_page_that_is_the_blank_s_own_page_gets_it_untouched_whatever_the_pdf(
+    tmp_path: Path,
+) -> None:
+    def printed(width: int) -> Image.Image:
+        image = Image.new("RGB", (width, 300), "white")
+        ImageDraw.Draw(image).rectangle((20, 40, width - 20, 50), fill="black")
+        return image
+
+    def written(image: Image.Image) -> Image.Image:
+        ImageDraw.Draw(image).line((30, 200, 90, 230), fill=(40, 40, 120), width=3)
+        return image
+
+    moved = Image.new("RGB", (220, 300), "white")  # a scan: the print 12 px down
+    moved.paste(printed(220), (0, 12))
+    blank = [printed(200), printed(220), printed(240)]
+    pages = [written(printed(200)), written(moved), page(240, 300)]
+    workspace = workspace_with(tmp_path, pages, blank, "other")
+    mapper = Mapper([])
+
+    run(workspace, mapper)
+
+    sent = {r["images"][0].width: r["images"] for r in mapper.of("Inventory")}
+    assert {width: len(shown) for width, shown in sent.items()} == {
+        200: 2,  # the blank's page with work added
+        220: 1,  # its size, but not its print where the blank has it
+        240: 1,  # its size, and none of its print
+    }
+    assert sent[200][1].convert("RGB").tobytes() == blank[0].tobytes()

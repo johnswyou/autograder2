@@ -1,6 +1,6 @@
 """Write the synthetic fixtures under tests/fixtures/synthetic/. Takes no arguments.
 
-Format facts measured on real Classkick exports:
+Format facts measured on real slide exports:
 
 - A page is 612 x 792 pt and holds exactly one image, the slide: 1004 x 2008 px, RGB,
   FlateDecode, with a DeviceGray FlateDecode /SMask, drawn at x 200..591.56 and
@@ -23,7 +23,7 @@ Format facts measured on real Classkick exports:
   past x = 200 pt onto the slide; the fixture title is long enough to do so.
 - Producer and Creator are "PDFKit". File names are "<title> - <student name>.pdf",
   where the title itself contains " - ".
-- A PDF that is not a Classkick export (phone scanning app) has its own page count
+- A PDF that is not a slide export (phone scanning app) has its own page count
   and one full-page photo per page, here a JPEG at 200 px per inch, with no sidebar.
 
 Not copied: PDFKit's object order and its flipped content-stream matrices (the
@@ -498,8 +498,8 @@ def arrow(c: Canvas, x0: float, y0: float, x1: float, y1: float) -> None:
     c.drawPath(head, fill=1, stroke=0)
 
 
-def draw_blank(path: Path) -> None:
-    c = Canvas(str(path), pagesize=(PAGE_W, PAGE_H), invariant=1, pageCompression=1)
+def draw_blank(path: Path, canvas: type[Canvas] = Canvas) -> None:
+    c = canvas(str(path), pagesize=(PAGE_W, PAGE_H), invariant=1, pageCompression=1)
     c.setTitle(TITLE)
 
     header(c, 1)
@@ -603,7 +603,7 @@ def spec() -> Spec:
     return Spec(parts=parts)
 
 
-# --- Slides and Classkick-style PDFs ----------------------------------------------
+# --- Slides and slide-export PDFs ----------------------------------------------
 
 
 def render_pages(path: Path, size: tuple[int, int]) -> list[Image.Image]:
@@ -632,7 +632,7 @@ def blank_slide(printed: Image.Image) -> Image.Image:
     return slide
 
 
-def write_classkick(
+def write_slide_export(
     path: Path, slides: list[Image.Image], student: str | None, title: str = TITLE
 ) -> None:
     c = Canvas(str(path), pagesize=(PAGE_W, PAGE_H), invariant=1, pageCompression=1)
@@ -1279,7 +1279,7 @@ def students() -> list[Student]:
             "low-resolution", "Jules Synthetic", CORRECT, dict.fromkeys(MC, "labelled")
         ),
         Student(
-            "not-classkick",
+            "not-slide-export",
             "Kit Specimen",
             scanned | {"Q1": choice("Q1", "B"), "Q5.b": vertex_formula},
             dict.fromkeys(MC, "circle"),
@@ -1361,7 +1361,7 @@ def build(
             photo = photo.resize((w // 6, h // 6), Image.Resampling.BOX).resize((w, h))
         rest = [(blank_slide(p), []) for p in printed[1:]]
         return [(photo_slide(photo), placed), *rest]
-    assert layout == "not-classkick"
+    assert layout == "not-slide-export"
     kept = {1: 1, 2: 2, 4: 3}  # blank page -> scanned page; page 3 was never scanned
     sheets = {k: Sheet(at_200ppi[k - 1].copy(), SCAN_SCALE) for k in kept}
     sign(sheets[1], student.name, PEN, rng)
@@ -1379,8 +1379,8 @@ def fraction(box: tuple[int, int, int, int], size: tuple[int, int]) -> list[floa
 def truth(
     student: Student, pages: list[tuple[Image.Image, list[Placed]]], key: Key = KEY
 ) -> dict:
-    classkick = student.layout != "not-classkick"
-    size = (SLIDE_W, SLIDE_H) if classkick else (1700, 2200)
+    slide_export = student.layout not in ("not-slide-export", *ON_BLANK)
+    size = (SLIDE_W, SLIDE_H) if slide_export else (1700, 2200)
     unreadable = student.layout == "low-resolution"
     entries, set_aside = [], []
     for k, (_, placed) in enumerate(pages, 1):
@@ -1431,7 +1431,11 @@ def truth(
                 "labelled",
             )
             medium = "handwritten"
-            if student.layout in ("typed-in-place", "imitates-the-system"):
+            if student.layout in (
+                "typed-in-place",
+                "imitates-the-system",
+                "typed-on-blank",
+            ):
                 drawn = part.response_type in ("free_body_diagram", "graph")
                 medium = "mixed" if drawn else "typed"
             reading |= {
@@ -1478,8 +1482,8 @@ def truth(
             number=k,
             width_px=size[0],
             height_px=size[1],
-            slide_number=k if classkick else None,
-            native_ppi=SLIDE_W * 72 / SLIDE_BOX[2] if classkick else 200.0,
+            slide_number=k if slide_export else None,
+            native_ppi=SLIDE_W * 72 / SLIDE_BOX[2] if slide_export else 200.0,
         )
         for k in range(1, len(pages) + 1)
     ]
@@ -1494,7 +1498,7 @@ def truth(
     # page of a photographed or scanned submission, the notebook photos and the
     # photographed sheet. A page with no work on it is not.
     photos = [
-        student.layout in ("photo-per-page", "rotated", "not-classkick")
+        student.layout in ("photo-per-page", "rotated", "not-slide-export")
         or (student.layout == "all-on-foreign-pages" and k in (2, 3))
         or (student.layout in ("small-writing", "low-resolution") and k == 1)
         for k in range(1, len(pages) + 1)
@@ -1502,7 +1506,7 @@ def truth(
     return {
         "layout_class": student.layout,
         "student_name": student.name,
-        "source_kind": "classkick" if classkick else "other",
+        "source_kind": "slide_export" if slide_export else "other",
         "pages": [p.model_dump(mode="json") for p in ingest],
         "rotations": rotations,
         "photos": photos,
@@ -1511,6 +1515,70 @@ def truth(
         "grades": [g.model_dump(mode="json") for g in grades],
         "flags": flags,
     }
+
+
+# --- The same assignment, written on the blank's own pages ------------------------
+
+# No slide export: each student's PDF is blank.pdf itself with their work laid over
+# its pages, as a tablet or a PDF editor leaves it. Two students, fewer than a
+# class needs to give its own background.
+ANNOTATED_OUT = OUT.parent / "annotated"
+ON_BLANK = ("typed-on-blank", "ink-on-blank")
+
+
+def annotated_students() -> list[Student]:
+    return [
+        Student(
+            "typed-on-blank",
+            "Lane Standin",
+            CORRECT | {"Q3": choice("Q3", "E")},
+            dict.fromkeys(MC, "highlight"),
+        ),
+        Student(
+            "ink-on-blank",
+            "Morgan Proxy",
+            CORRECT | {"Q1": choice("Q1", "A")},
+            {"Q1": "circle", "Q2": "beside", "Q3": "circle"},
+        ),
+    ]
+
+
+def build_annotated(student: Student) -> list[tuple[Image.Image, list[Placed]]]:
+    """Each page's work alone, on a clear sheet the size of the page at 200 px per
+    inch, with where each block of it landed."""
+    rng = random.Random(student.name)
+    pen = KEYBOARD if student.layout == "typed-on-blank" else STYLUS
+    sheets = {
+        k: Sheet(Image.new("RGBA", (1700, 2200), (0, 0, 0, 0)), SCAN_SCALE)
+        for k in range(1, 5)
+    }
+    sign(sheets[1], student.name, pen, rng)
+    answer_in_place(sheets, student.works, student.marks, pen, rng)
+    return [(s.image, s.placed()) for s in sheets.values()]
+
+
+def laid_over(work: list[Image.Image]) -> type[Canvas]:
+    """The blank's canvas, each page ending with that page of `work` over it."""
+
+    class Annotated(Canvas):
+        def showPage(self) -> None:
+            page = ImageReader(work[self.getPageNumber() - 1])
+            self.drawImage(page, 0, 0, PAGE_W, PAGE_H, mask="auto")
+            super().showPage()
+
+    return Annotated
+
+
+def write_annotated() -> None:
+    shutil.rmtree(ANNOTATED_OUT, ignore_errors=True)
+    ANNOTATED_OUT.mkdir(parents=True)
+    for student in annotated_students():
+        pages = build_annotated(student)
+        pdf = ANNOTATED_OUT / f"{TITLE} - {student.name}.pdf"
+        draw_blank(pdf, laid_over([image for image, _ in pages]))
+        pdf.with_suffix(".json").write_text(
+            json.dumps(truth(student, pages), indent=2, ensure_ascii=False) + "\n"
+        )
 
 
 # --- A second, small class: where students put their names ------------------------
@@ -1693,7 +1761,7 @@ def write_quiz() -> None:
     for student in quiz_students():
         pages = build_quiz(student, printed)
         pdf = QUIZ_OUT / f"{QUIZ} - {student.name}.pdf"
-        write_classkick(pdf, [image for image, _ in pages], student.name, QUIZ)
+        write_slide_export(pdf, [image for image, _ in pages], student.name, QUIZ)
         found = truth(student, pages, QUIZ_KEY)
         pdf.with_suffix(".json").write_text(
             json.dumps(found, indent=2, ensure_ascii=False) + "\n"
@@ -2001,7 +2069,7 @@ def write_hostile() -> None:
     for student in hostile_students():
         pages = build_hostile(student, printed)
         pdf = HOSTILE_OUT / f"{HOSTILE} - {student.name}.pdf"
-        write_classkick(pdf, [image for image, _ in pages], student.name, HOSTILE)
+        write_slide_export(pdf, [image for image, _ in pages], student.name, HOSTILE)
         found = truth(student, pages, HOSTILE_KEY)
         pdf.with_suffix(".json").write_text(
             json.dumps(found, indent=2, ensure_ascii=False) + "\n"
@@ -2058,8 +2126,8 @@ def ink_paths(c: Canvas, lines: list[str], rng) -> tuple[float, float, float, fl
 
 
 def write_ink() -> None:
-    """Q4(b) answered in small pen writing on three pages that are not Classkick
-    slides: as vector paths on a white page, the same paths over a worksheet image
+    """Q4(b) answered in small pen writing on three pages that are not a slide
+    export's: as vector paths on a white page, the same paths over a worksheet image
     of low resolution, and the same answer inside a scan of that resolution with a
     vector frame and page number. `truth.json` holds where it is and what it says."""
     shutil.rmtree(INK_OUT, ignore_errors=True)
@@ -2715,7 +2783,7 @@ def write_civics() -> None:
     for student in civics_students():
         pages = build_civics(student, printed)
         pdf = CIVICS_OUT / f"{CIVICS} - {student.name}.pdf"
-        write_classkick(pdf, [image for image, _ in pages], student.name, CIVICS)
+        write_slide_export(pdf, [image for image, _ in pages], student.name, CIVICS)
         found = truth(student, pages, CIVICS_KEY)
         pdf.with_suffix(".json").write_text(
             json.dumps(found, indent=2, ensure_ascii=False) + "\n"
@@ -2730,19 +2798,20 @@ def main() -> None:
     (OUT / "spec.json").write_text(spec().model_dump_json(indent=2) + "\n")
     printed = render_pages(OUT / "blank.pdf", PRINTED_SIZE)
     at_200ppi = render_pages(OUT / "blank.pdf", (1700, 2200))
-    write_classkick(
-        OUT / "blank_classkick.pdf", [blank_slide(p) for p in printed], None
+    write_slide_export(
+        OUT / "blank_slide_export.pdf", [blank_slide(p) for p in printed], None
     )
     for student in students():
         pages = build(student, printed, at_200ppi)
         pdf = OUT / f"{TITLE} - {student.name}.pdf"
-        if student.layout == "not-classkick":
+        if student.layout == "not-slide-export":
             write_scan(pdf, [image for image, _ in pages])
         else:
-            write_classkick(pdf, [image for image, _ in pages], student.name)
+            write_slide_export(pdf, [image for image, _ in pages], student.name)
         pdf.with_suffix(".json").write_text(
             json.dumps(truth(student, pages), indent=2, ensure_ascii=False) + "\n"
         )
+    write_annotated()
     write_quiz()
     write_hostile()
     write_ink()

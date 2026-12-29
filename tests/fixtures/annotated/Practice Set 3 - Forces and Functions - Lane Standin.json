@@ -1,0 +1,585 @@
+{
+  "layout_class": "typed-on-blank",
+  "student_name": "Lane Standin",
+  "source_kind": "other",
+  "pages": [
+    {
+      "number": 1,
+      "width_px": 1700,
+      "height_px": 2200,
+      "slide_number": null,
+      "native_ppi": 200.0
+    },
+    {
+      "number": 2,
+      "width_px": 1700,
+      "height_px": 2200,
+      "slide_number": null,
+      "native_ppi": 200.0
+    },
+    {
+      "number": 3,
+      "width_px": 1700,
+      "height_px": 2200,
+      "slide_number": null,
+      "native_ppi": 200.0
+    },
+    {
+      "number": 4,
+      "width_px": 1700,
+      "height_px": 2200,
+      "slide_number": null,
+      "native_ppi": 200.0
+    }
+  ],
+  "rotations": [
+    0,
+    0,
+    0,
+    0
+  ],
+  "photos": [
+    false,
+    false,
+    false,
+    false
+  ],
+  "map": {
+    "entries": [
+      {
+        "part_id": "Q1",
+        "page": 1,
+        "box": [
+          0.15,
+          0.3014,
+          0.2365,
+          0.3209
+        ],
+        "basis": "position",
+        "role": "work",
+        "confidence": "high"
+      },
+      {
+        "part_id": "Q2",
+        "page": 1,
+        "box": [
+          0.15,
+          0.515,
+          0.2159,
+          0.5345
+        ],
+        "basis": "position",
+        "role": "work",
+        "confidence": "high"
+      },
+      {
+        "part_id": "Q3",
+        "page": 1,
+        "box": [
+          0.15,
+          0.7282,
+          0.3688,
+          0.7477
+        ],
+        "basis": "position",
+        "role": "work",
+        "confidence": "high"
+      },
+      {
+        "part_id": "Q4.a",
+        "page": 2,
+        "box": [
+          0.45,
+          0.3873,
+          0.5712,
+          0.5509
+        ],
+        "basis": "position",
+        "role": "work",
+        "confidence": "high"
+      },
+      {
+        "part_id": "Q4.b",
+        "page": 2,
+        "box": [
+          0.1253,
+          0.635,
+          0.4453,
+          0.7041
+        ],
+        "basis": "position",
+        "role": "work",
+        "confidence": "high"
+      },
+      {
+        "part_id": "Q4.c",
+        "page": 3,
+        "box": [
+          0.1241,
+          0.1482,
+          0.4265,
+          0.2468
+        ],
+        "basis": "position",
+        "role": "work",
+        "confidence": "high"
+      },
+      {
+        "part_id": "Q5.a",
+        "page": 3,
+        "box": [
+          0.1259,
+          0.7768,
+          0.3147,
+          0.8227
+        ],
+        "basis": "position",
+        "role": "work",
+        "confidence": "high"
+      },
+      {
+        "part_id": "Q5.b",
+        "page": 4,
+        "box": [
+          0.1294,
+          0.115,
+          0.4024,
+          0.1614
+        ],
+        "basis": "position",
+        "role": "work",
+        "confidence": "high"
+      },
+      {
+        "part_id": "Q5.c",
+        "page": 4,
+        "box": [
+          0.3718,
+          0.4623,
+          0.6282,
+          0.7923
+        ],
+        "basis": "position",
+        "role": "work",
+        "confidence": "high"
+      }
+    ],
+    "unanswered": [],
+    "set_aside": [
+      {
+        "page": 1,
+        "box": [
+          0.18,
+          0.1155,
+          0.3153,
+          0.1309
+        ],
+        "reason": "The student's name on the name line."
+      }
+    ]
+  },
+  "readings": [
+    {
+      "part_id": "Q1",
+      "status": "answered",
+      "medium": "typed",
+      "lines": [],
+      "final_answer": {
+        "choices": [
+          "C"
+        ],
+        "value": null,
+        "unit": null,
+        "expression": null
+      },
+      "elements": [],
+      "uncertain": [],
+      "addressed_to_grader": [],
+      "legibility": "clear"
+    },
+    {
+      "part_id": "Q2",
+      "status": "answered",
+      "medium": "typed",
+      "lines": [],
+      "final_answer": {
+        "choices": [
+          "D"
+        ],
+        "value": null,
+        "unit": null,
+        "expression": null
+      },
+      "elements": [],
+      "uncertain": [],
+      "addressed_to_grader": [],
+      "legibility": "clear"
+    },
+    {
+      "part_id": "Q3",
+      "status": "answered",
+      "medium": "typed",
+      "lines": [],
+      "final_answer": {
+        "choices": [
+          "E"
+        ],
+        "value": null,
+        "unit": null,
+        "expression": null
+      },
+      "elements": [],
+      "uncertain": [],
+      "addressed_to_grader": [],
+      "legibility": "clear"
+    },
+    {
+      "part_id": "Q4.a",
+      "status": "answered",
+      "medium": "mixed",
+      "lines": [],
+      "final_answer": {
+        "choices": [],
+        "value": null,
+        "unit": null,
+        "expression": null
+      },
+      "elements": [
+        {
+          "label": "N",
+          "kind": "force",
+          "direction": "up",
+          "position": "starts on the dot"
+        },
+        {
+          "label": "mg",
+          "kind": "force",
+          "direction": "down",
+          "position": "starts on the dot"
+        },
+        {
+          "label": "T",
+          "kind": "force",
+          "direction": "right",
+          "position": "starts on the dot"
+        },
+        {
+          "label": "f",
+          "kind": "force",
+          "direction": "left",
+          "position": "starts on the dot"
+        }
+      ],
+      "uncertain": [],
+      "addressed_to_grader": [],
+      "legibility": "clear"
+    },
+    {
+      "part_id": "Q4.b",
+      "status": "answered",
+      "medium": "typed",
+      "lines": [
+        "f = µmg = 0.25(4.0)(10) = 10 N",
+        "Fnet = T − f = 20 − 10 = 10 N",
+        "a = Fnet/m = 10/4.0 = 2.5 m/s²"
+      ],
+      "final_answer": {
+        "choices": [],
+        "value": 2.5,
+        "unit": "m/s^2",
+        "expression": null
+      },
+      "elements": [],
+      "uncertain": [],
+      "addressed_to_grader": [],
+      "legibility": "clear"
+    },
+    {
+      "part_id": "Q4.c",
+      "status": "answered",
+      "medium": "typed",
+      "lines": [
+        "It slows down and stops.",
+        "With the rope cut, friction is",
+        "the only horizontal force, and",
+        "it points against the motion."
+      ],
+      "final_answer": {
+        "choices": [],
+        "value": null,
+        "unit": null,
+        "expression": null
+      },
+      "elements": [],
+      "uncertain": [],
+      "addressed_to_grader": [],
+      "legibility": "clear"
+    },
+    {
+      "part_id": "Q5.a",
+      "status": "answered",
+      "medium": "typed",
+      "lines": [
+        "x² − 6x + 9 − 9 + 5",
+        "= (x − 3)² − 4"
+      ],
+      "final_answer": {
+        "choices": [],
+        "value": null,
+        "unit": null,
+        "expression": "(x - 3)^2 - 4"
+      },
+      "elements": [],
+      "uncertain": [],
+      "addressed_to_grader": [],
+      "legibility": "clear"
+    },
+    {
+      "part_id": "Q5.b",
+      "status": "answered",
+      "medium": "typed",
+      "lines": [
+        "(x − 3)² − 4 is least at x = 3",
+        "min = f(3) = −4"
+      ],
+      "final_answer": {
+        "choices": [],
+        "value": -4.0,
+        "unit": null,
+        "expression": null
+      },
+      "elements": [],
+      "uncertain": [],
+      "addressed_to_grader": [],
+      "legibility": "clear"
+    },
+    {
+      "part_id": "Q5.c",
+      "status": "answered",
+      "medium": "mixed",
+      "lines": [],
+      "final_answer": {
+        "choices": [],
+        "value": null,
+        "unit": null,
+        "expression": null
+      },
+      "elements": [
+        {
+          "label": "y = f(x)",
+          "kind": "curve",
+          "direction": "opens upward",
+          "position": null
+        },
+        {
+          "label": "vertex",
+          "kind": "point",
+          "direction": null,
+          "position": "(3, -4)"
+        },
+        {
+          "label": "x-intercept",
+          "kind": "point",
+          "direction": null,
+          "position": "(1, 0)"
+        },
+        {
+          "label": "x-intercept",
+          "kind": "point",
+          "direction": null,
+          "position": "(5, 0)"
+        }
+      ],
+      "uncertain": [],
+      "addressed_to_grader": [],
+      "legibility": "clear"
+    }
+  ],
+  "grades": [
+    {
+      "part_id": "Q1",
+      "criteria": [
+        {
+          "id": "Q1.c1",
+          "rationale": "Chooses C, the answer.",
+          "evidence_line": null,
+          "evidence_element": null,
+          "awarded": "1",
+          "feedback": ""
+        }
+      ],
+      "transcript_dispute": null,
+      "belongs_elsewhere": null,
+      "code_overruled": null
+    },
+    {
+      "part_id": "Q2",
+      "criteria": [
+        {
+          "id": "Q2.c1",
+          "rationale": "Chooses D, the answer.",
+          "evidence_line": null,
+          "evidence_element": null,
+          "awarded": "1",
+          "feedback": ""
+        }
+      ],
+      "transcript_dispute": null,
+      "belongs_elsewhere": null,
+      "code_overruled": null
+    },
+    {
+      "part_id": "Q3",
+      "criteria": [
+        {
+          "id": "Q3.c1",
+          "rationale": "Chooses E; the answer is B.",
+          "evidence_line": null,
+          "evidence_element": null,
+          "awarded": "0",
+          "feedback": ""
+        }
+      ],
+      "transcript_dispute": null,
+      "belongs_elsewhere": null,
+      "code_overruled": null
+    },
+    {
+      "part_id": "Q4.a",
+      "criteria": [
+        {
+          "id": "Q4.a.c1",
+          "rationale": "All four forces, labelled, from the dot.",
+          "evidence_line": null,
+          "evidence_element": null,
+          "awarded": "1",
+          "feedback": ""
+        },
+        {
+          "id": "Q4.a.c2",
+          "rationale": "All four forces, labelled, from the dot.",
+          "evidence_line": null,
+          "evidence_element": null,
+          "awarded": "1",
+          "feedback": ""
+        }
+      ],
+      "transcript_dispute": null,
+      "belongs_elsewhere": null,
+      "code_overruled": null
+    },
+    {
+      "part_id": "Q4.b",
+      "criteria": [
+        {
+          "id": "Q4.b.c1",
+          "rationale": "Newton's second law with T - f, and the right answer with units.",
+          "evidence_line": null,
+          "evidence_element": null,
+          "awarded": "2",
+          "feedback": ""
+        },
+        {
+          "id": "Q4.b.c2",
+          "rationale": "Newton's second law with T - f, and the right answer with units.",
+          "evidence_line": null,
+          "evidence_element": null,
+          "awarded": "1",
+          "feedback": ""
+        }
+      ],
+      "transcript_dispute": null,
+      "belongs_elsewhere": null,
+      "code_overruled": null
+    },
+    {
+      "part_id": "Q4.c",
+      "criteria": [
+        {
+          "id": "Q4.c.c1",
+          "rationale": "Says it slows down, because friction alone opposes the motion.",
+          "evidence_line": null,
+          "evidence_element": null,
+          "awarded": "1",
+          "feedback": ""
+        },
+        {
+          "id": "Q4.c.c2",
+          "rationale": "Says it slows down, because friction alone opposes the motion.",
+          "evidence_line": null,
+          "evidence_element": null,
+          "awarded": "1",
+          "feedback": ""
+        }
+      ],
+      "transcript_dispute": null,
+      "belongs_elsewhere": null,
+      "code_overruled": null
+    },
+    {
+      "part_id": "Q5.a",
+      "criteria": [
+        {
+          "id": "Q5.a.c1",
+          "rationale": "Completes the square correctly.",
+          "evidence_line": null,
+          "evidence_element": null,
+          "awarded": "2",
+          "feedback": ""
+        }
+      ],
+      "transcript_dispute": null,
+      "belongs_elsewhere": null,
+      "code_overruled": null
+    },
+    {
+      "part_id": "Q5.b",
+      "criteria": [
+        {
+          "id": "Q5.b.c1",
+          "rationale": "Reads the minimum, -4, from the vertex form.",
+          "evidence_line": null,
+          "evidence_element": null,
+          "awarded": "1",
+          "feedback": ""
+        },
+        {
+          "id": "Q5.b.c2",
+          "rationale": "Reads the minimum, -4, from the vertex form.",
+          "evidence_line": null,
+          "evidence_element": null,
+          "awarded": "1",
+          "feedback": ""
+        }
+      ],
+      "transcript_dispute": null,
+      "belongs_elsewhere": null,
+      "code_overruled": null
+    },
+    {
+      "part_id": "Q5.c",
+      "criteria": [
+        {
+          "id": "Q5.c.c1",
+          "rationale": "Upward parabola, vertex labelled, roots marked.",
+          "evidence_line": null,
+          "evidence_element": null,
+          "awarded": "1",
+          "feedback": ""
+        },
+        {
+          "id": "Q5.c.c2",
+          "rationale": "Upward parabola, vertex labelled, roots marked.",
+          "evidence_line": null,
+          "evidence_element": null,
+          "awarded": "1",
+          "feedback": ""
+        }
+      ],
+      "transcript_dispute": null,
+      "belongs_elsewhere": null,
+      "code_overruled": null
+    }
+  ],
+  "flags": []
+}

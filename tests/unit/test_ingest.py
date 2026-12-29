@@ -25,7 +25,7 @@ from tests.fixture_truth import SUBMISSIONS, truth_of
 from tests.real_data import submission_folders
 
 OTHER = next(p for p in SUBMISSIONS if truth_of(p).source_kind == "other")
-CLASSKICK = [p for p in SUBMISSIONS if truth_of(p).source_kind == "classkick"]
+SLIDE_EXPORTS = [p for p in SUBMISSIONS if truth_of(p).source_kind == "slide_export"]
 
 
 def folder(root: Path, files: dict[str, Path | bytes]) -> Path:
@@ -52,7 +52,7 @@ def zip_of(source: Path, archive: Path) -> Path:
 def test_a_zip_and_a_folder_of_the_same_files_give_identical_results(
     tmp_path: Path,
 ) -> None:
-    files: dict[str, Path | bytes] = {p.name: p for p in (OTHER, *CLASSKICK[:2])}
+    files: dict[str, Path | bytes] = {p.name: p for p in (OTHER, *SLIDE_EXPORTS[:2])}
     files["notes.txt"] = b"ignored"
     source = folder(tmp_path, files)
     archive = tmp_path / "submissions.zip"
@@ -369,7 +369,9 @@ def test_two_students_with_one_key_are_reported_and_neither_written(
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can delete a read-only folder")
 def test_a_student_whose_folder_cannot_be_cleared_fails_alone(tmp_path: Path) -> None:
-    source = folder(tmp_path, {OTHER.name: OTHER, CLASSKICK[0].name: CLASSKICK[0]})
+    source = folder(
+        tmp_path, {OTHER.name: OTHER, SLIDE_EXPORTS[0].name: SLIDE_EXPORTS[0]}
+    )
     workspace = Workspace(tmp_path / "ws")
     first = ingest(source, workspace)
     [key] = [r.student_key for r in first.students if r.source_kind == "other"]
@@ -386,7 +388,7 @@ def test_a_student_whose_folder_cannot_be_cleared_fails_alone(tmp_path: Path) ->
     finally:
         locked.chmod(0o700)
 
-    assert [r.source_kind for r in summary.students] == ["classkick"]
+    assert [r.source_kind for r in summary.students] == ["slide_export"]
     assert [f.file for f in summary.failed] == [OTHER.name]
 
 
@@ -406,10 +408,10 @@ def test_a_key_is_checked_before_anything_is_deleted(
 
 
 def test_of_two_files_for_one_student_the_newer_is_used(tmp_path: Path) -> None:
-    name = truth_of(CLASSKICK[0]).student_name  # from the Classkick sidebar
+    name = truth_of(SLIDE_EXPORTS[0]).student_name  # from the slide export's sidebar
     renamed = f"Resubmitted - {name}.pdf"  # from the file name
-    source = folder(tmp_path, {CLASSKICK[0].name: CLASSKICK[0], renamed: OTHER})
-    os.utime(source / CLASSKICK[0].name, (1_000_000, 1_000_000))
+    source = folder(tmp_path, {SLIDE_EXPORTS[0].name: SLIDE_EXPORTS[0], renamed: OTHER})
+    os.utime(source / SLIDE_EXPORTS[0].name, (1_000_000, 1_000_000))
     os.utime(source / renamed, (2_000_000, 2_000_000))
 
     summary = ingest(source, Workspace(tmp_path / "ws"))
@@ -417,7 +419,7 @@ def test_of_two_files_for_one_student_the_newer_is_used(tmp_path: Path) -> None:
     [record] = summary.students
     assert (record.student_name, record.source_kind) == (name, "other")
     [duplicate] = summary.duplicates
-    assert (duplicate.used, duplicate.dropped) == (renamed, [CLASSKICK[0].name])
+    assert (duplicate.used, duplicate.dropped) == (renamed, [SLIDE_EXPORTS[0].name])
 
 
 def tiny() -> bytes:
@@ -519,7 +521,7 @@ def test_a_class_of_files_named_alike_is_told_apart_by_its_roster(
 def test_a_name_on_the_page_takes_the_roster_s_order_and_keeps_its_key(
     tmp_path: Path,
 ) -> None:
-    pdf = CLASSKICK[0]
+    pdf = SLIDE_EXPORTS[0]
     first, _, last = truth_of(pdf).student_name.partition(" ")
     source = folder(tmp_path, {pdf.name: pdf})
     workspace = Workspace(tmp_path / "ws")
@@ -535,7 +537,7 @@ def test_a_name_on_the_page_takes_the_roster_s_order_and_keeps_its_key(
 def test_a_name_on_the_page_is_not_taken_for_a_shorter_one_on_the_roster(
     tmp_path: Path,
 ) -> None:
-    pdf = CLASSKICK[0]
+    pdf = SLIDE_EXPORTS[0]
     name = truth_of(pdf).student_name
     source = folder(tmp_path, {f"Ann Lee/{pdf.name}": pdf})
 
@@ -564,11 +566,13 @@ def test_the_files_of_a_workspace_inside_the_folder_are_no_submissions(
 def test_a_roster_fixes_spellings_and_reports_both_kinds_of_mismatch(
     tmp_path: Path,
 ) -> None:
-    name, other = truth_of(CLASSKICK[0]).student_name, truth_of(OTHER).student_name
+    name, other = truth_of(SLIDE_EXPORTS[0]).student_name, truth_of(OTHER).student_name
     spelled = "  ".join(name.upper().split())
     roster = tmp_path / "roster.csv"
     roster.write_text(f"{spelled},period 2\nNobody Here,period 3\n")
-    source = folder(tmp_path, {CLASSKICK[0].name: CLASSKICK[0], OTHER.name: OTHER})
+    source = folder(
+        tmp_path, {SLIDE_EXPORTS[0].name: SLIDE_EXPORTS[0], OTHER.name: OTHER}
+    )
     workspace = Workspace(tmp_path / "ws")
     keys = {r.student_key for r in ingest(source, workspace).students}
     pages = sorted(workspace.students_dir.rglob("*.png"))
@@ -643,6 +647,24 @@ def test_an_unchanged_submission_is_not_rendered_again(tmp_path: Path) -> None:
     assert page.stat().st_mtime_ns == written
 
 
+def test_a_record_stored_under_the_retired_kind_is_read_and_its_pages_kept(
+    tmp_path: Path,
+) -> None:
+    source = folder(tmp_path, {SLIDE_EXPORTS[0].name: SLIDE_EXPORTS[0]})
+    workspace = Workspace(tmp_path / "ws")
+    first = ingest(source, workspace)
+    [record] = first.students
+    stored = workspace.ingest_json(record.student_key)
+    old = stored.read_text().replace('"slide_export"', '"classkick"')
+    assert old != stored.read_text()
+    stored.write_text(old)
+    page = workspace.student_page(record.student_key, 1)
+    written = page.stat().st_mtime_ns
+
+    assert ingest(source, workspace) == first
+    assert page.stat().st_mtime_ns == written
+
+
 def test_a_changed_submission_leaves_nothing_of_the_old_one(tmp_path: Path) -> None:
     source = folder(tmp_path, {OTHER.name: OTHER})
     workspace = Workspace(tmp_path / "ws")
@@ -674,9 +696,9 @@ def test_real_submissions_ingest() -> None:
         pdfs = len([p for p in submissions.rglob("*") if p.suffix.lower() == ".pdf"])
         with tempfile.TemporaryDirectory() as tmp:
             summary = ingest(submissions, Workspace(Path(tmp)))
-        classkick = [r for r in summary.students if r.source_kind == "classkick"]
+        exports = [r for r in summary.students if r.source_kind == "slide_export"]
         other = [r for r in summary.students if r.source_kind == "other"]
-        for record in classkick:
+        for record in exports:
             assert {(p.width_px, p.height_px) for p in record.pages} == {(1004, 2008)}
             numbers = [p.slide_number for p in record.pages]
             assert numbers == list(range(1, len(numbers) + 1))
@@ -686,8 +708,8 @@ def test_real_submissions_ingest() -> None:
         ppis = sorted(round(p.native_ppi or 0) for p in other_pages)
         print(
             f"\nfolder {index}: {pdfs} PDFs, {len(summary.students)} students"
-            f" ({len(classkick)} Classkick, {len(other)} other),"
-            f" Classkick page counts {sorted({len(r.pages) for r in classkick})},"
+            f" ({len(exports)} slide exports, {len(other)} other),"
+            f" slide export page counts {sorted({len(r.pages) for r in exports})},"
             f" other page counts {sorted(len(r.pages) for r in other)},"
             f" other page sizes {sizes}, other native ppi {ppis},"
             f" {len(summary.duplicates)} duplicates, {len(summary.failed)} failed,"

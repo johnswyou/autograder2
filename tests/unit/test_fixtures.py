@@ -15,6 +15,7 @@ from autograder2.schemas.flags import FlagCode
 from autograder2.schemas.key import Key
 from autograder2.schemas.spec import Spec
 from tests.fixture_truth import (
+    ANNOTATED_SUBMISSIONS,
     CIVICS,
     CIVICS_SUBMISSIONS,
     FIXTURES,
@@ -43,7 +44,7 @@ def source_kind(pdf: Path) -> str:
     return json.loads(pdf.with_suffix(".json").read_text())["source_kind"]
 
 
-CLASSKICK = [p for p in SUBMISSIONS if source_kind(p) == "classkick"]
+SLIDE_EXPORTS = [p for p in SUBMISSIONS if source_kind(p) == "slide_export"]
 SLIDE_BOX = (200.0, 8.88, 591.56, 792.0)
 SIDEBAR = [
     ("Student", 15.0, 764.82, 10.0),
@@ -92,11 +93,11 @@ def slides(pdf_path: Path) -> list[bytes]:
 
 
 @pytest.mark.parametrize(
-    "path", [FIXTURES / "blank_classkick.pdf", *CLASSKICK], ids=lambda p: p.stem
+    "path", [FIXTURES / "blank_slide_export.pdf", *SLIDE_EXPORTS], ids=lambda p: p.stem
 )
-def test_classkick_fixture_pages_copy_the_measured_layout(path: Path) -> None:
+def test_slide_export_fixture_pages_copy_the_measured_layout(path: Path) -> None:
     pdf = pdfium.PdfDocument(path)
-    blank = path.name == "blank_classkick.pdf"
+    blank = path.name == "blank_slide_export.pdf"
     assert len(pdf) == max(p.home_page for p in KEY.parts)  # untouched slides too
     for k, page in enumerate(pdf, 1):
         images, lines = structure(page)
@@ -121,7 +122,7 @@ def test_the_fixture_spec_agrees_with_the_key_and_passes_the_spec_checks() -> No
 
 def test_blank_submission_slides_equal_the_blank_export() -> None:
     [blank] = [p for p in SUBMISSIONS if truth_of(p).layout_class == "blank"]
-    assert slides(blank) == slides(FIXTURES / "blank_classkick.pdf")
+    assert slides(blank) == slides(FIXTURES / "blank_slide_export.pdf")
 
 
 @pytest.mark.parametrize(
@@ -178,7 +179,13 @@ def test_one_quiz_student_signs_the_name_line_one_a_corner_of_page_2_one_nowhere
 
 @pytest.mark.parametrize(
     "path",
-    [*SUBMISSIONS, *QUIZ_SUBMISSIONS, *HOSTILE_SUBMISSIONS, *CIVICS_SUBMISSIONS],
+    [
+        *SUBMISSIONS,
+        *ANNOTATED_SUBMISSIONS,
+        *QUIZ_SUBMISSIONS,
+        *HOSTILE_SUBMISSIONS,
+        *CIVICS_SUBMISSIONS,
+    ],
     ids=lambda p: p.stem,
 )
 def test_truth_names_key_ids_and_awards_within_points(path: Path) -> None:
@@ -340,5 +347,5 @@ def test_fixture_page_has_the_structure_of_a_real_export() -> None:
         if real[1] and real[1][0][0] == "Student":
             break
     else:
-        pytest.fail("no Classkick export under AUTOGRADER2_REAL_DATA")
-    assert real == structure(pdfium.PdfDocument(CLASSKICK[0])[0])
+        pytest.fail("no slide export under AUTOGRADER2_REAL_DATA")
+    assert real == structure(pdfium.PdfDocument(SLIDE_EXPORTS[0])[0])

@@ -170,7 +170,7 @@ def test_the_rotated_fixture_reads_upright_after_the_turn_its_truth_implies() ->
         if turns == 0:
             continue
         turned += 1
-        upright = rotate(render_page(pdf[page.number - 1], "classkick").image, turns)
+        upright = rotate(render_page(pdf[page.number - 1], "slide_export").image, turns)
         assert upright.size == (page.height_px, page.width_px)
         rows, columns = 0.0, 0.0
         for entry in entries:

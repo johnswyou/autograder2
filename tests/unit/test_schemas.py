@@ -208,7 +208,7 @@ INSTANCES: list[BaseModel] = [
         {
             "student_name": "Sample Student",
             "student_key": "sample-student",
-            "source_kind": "classkick",
+            "source_kind": "slide_export",
             "pages": [
                 {
                     "number": 1,

@@ -4,26 +4,31 @@
 the map, the facts found about each page, and the provenance.
 """
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import ConfigDict, Field, PositiveFloat, PositiveInt
+from pydantic import BeforeValidator, ConfigDict, Field, PositiveFloat, PositiveInt
 
 from autograder2.schemas.common import Box, PartId, Provenance, Schema, StudentKey
 
 
 class IngestPage(Schema):
     number: PositiveInt
-    # Size of the page image: the slide image for a Classkick export.
+    # Size of the page image: the slide's own image where the PDF is a slide export.
     width_px: PositiveInt
     height_px: PositiveInt
     slide_number: PositiveInt | None
     native_ppi: PositiveFloat | None
 
 
+# A record stored before the kind was renamed calls a slide export "classkick".
+def _kind(value: object) -> object:
+    return "slide_export" if value == "classkick" else value
+
+
 class IngestRecord(Schema):
     student_name: str
     student_key: StudentKey
-    source_kind: Literal["classkick", "other"]
+    source_kind: Annotated[Literal["slide_export", "other"], BeforeValidator(_kind)]
     pages: list[IngestPage]
 
 
@@ -84,20 +89,21 @@ class MapRecord(Schema):
     map: Map
 
 
-# One page of a submission against its class's background.
+# A check stored before pages of every source were compared left a page out as
+# "not classkick": now, as then, a page that lines up with no other.
+def _reason(value: object) -> object:
+    return "other rendering" if value == "not classkick" else value
+
+
+# One page of a submission against the blank's page or its class's background.
 class CoveragePage(Schema):
     number: PositiveInt
-    # Why the page was not compared with the background; null when it was.
-    not_compared: (
-        Literal[
-            "few comparable",
-            "not classkick",
-            "other rendering",
-            "unreadable",
-            "check failed",
-        ]
-        | None
-    )
+    # Why the page was not compared; null when it was.
+    not_compared: Annotated[
+        Literal["few comparable", "other rendering", "unreadable", "check failed"]
+        | None,
+        BeforeValidator(_reason),
+    ]
     # Each patch of dense ink that no region of the map claims.
     patches: list[Box]
 

@@ -356,7 +356,7 @@ def grade_cost(model: ModelInfo, spec: Spec, calls: float) -> Decimal:
 def blank_sizes(blank: Path) -> list[tuple[int, int]]:
     """The size of each page image of `blank`, rendered as `parse` renders it."""
     with render.open_pdf(blank) as pdf:
-        kind = "classkick" if render.classkick_sidebars(pdf) else "other"
+        kind = "slide_export" if render.slide_export_sidebars(pdf) else "other"
         return [render.render_page(page, kind).image.size for page in pdf]
 
 
@@ -420,11 +420,14 @@ def estimate(
         add("prepare", "grader", "test", found.rubrics)
     for student in students:
         mine = [image_tokens((p.width_px, p.height_px), budget) for p in student.pages]
-        # A slide export's page is shown beside the same page of the blank.
+        # A page is shown beside the page of the blank it is known to be: the slide
+        # an export says it is, or the blank's own page with the work added, taken
+        # here to be any page of that blank page's size.
         shown = [
-            pages[p.number - 1]
+            pages[at - 1]
             for p in student.pages
-            if student.source_kind == "classkick" and p.number <= len(pages)
+            if (at := p.slide_number or p.number) <= len(pages)
+            and (p.slide_number or (p.width_px, p.height_px) == blank[at - 1])
         ]
         add("map", "mapper", "map page", len(mine), sum(mine) + sum(shown))
         add("map", "mapper", "resolve", 1)

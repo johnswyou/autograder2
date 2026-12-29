@@ -52,7 +52,7 @@ def assert_matches_the_truth(spec: Spec) -> None:
     assert "4.0 kg" in continued.prompt
 
 
-@pytest.mark.parametrize("blank", ["blank.pdf", "blank_classkick.pdf"])
+@pytest.mark.parametrize("blank", ["blank.pdf", "blank_slide_export.pdf"])
 def test_the_fixture_blank_parses_into_the_parts_of_its_key(
     replay: Callable[[str], Gateway], tmp_path: Path, blank: str
 ) -> None:

@@ -666,7 +666,7 @@ def test_an_audit_group_too_large_for_one_request_is_split_recorded_and_reported
 
 
 def renamed(pdf: Path, name: str, to: Path) -> None:
-    """A copy of the Classkick export `pdf` at `to` whose sidebar names `name`: its
+    """A copy of the slide export `pdf` at `to` whose sidebar names `name`: its
     pages, and so every request made from them, are the same as the original's."""
     document = pdfium.PdfDocument(pdf)
     for page in document:

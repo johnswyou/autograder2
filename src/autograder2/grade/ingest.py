@@ -21,9 +21,9 @@ from pydantic import TypeAdapter, ValidationError
 
 from autograder2.imaging.render import (
     SourceKind,
-    classkick_sidebars,
     open_pdf,
     render_page,
+    slide_export_sidebars,
 )
 from autograder2.schemas.common import Schema, StudentKey
 from autograder2.schemas.submission import IngestPage, IngestRecord
@@ -79,7 +79,7 @@ def ingest(
 ) -> IngestSummary:
     """Ingest every PDF in the folder or ZIP `source`, one student each.
 
-    A student's name is the sidebar's `Student:` line on a Classkick export, else
+    A student's name is the sidebar's `Student:` line on a slide export, else
     the file name after its last " - ", else the file stem. With a roster CSV
     (names in the first column), a name that matches a roster name ignoring case
     and spacing takes the roster's spelling, and so does a path that holds the
@@ -160,7 +160,7 @@ def _grouped(
     for file, data, modified in files:
         try:
             pdf = open_pdf(data)
-            sidebars = classkick_sidebars(pdf)
+            sidebars = slide_export_sidebars(pdf)
         except Exception as error:  # a hostile PDF fails its own student, not the run
             failed.append(_failure(file, error))
             continue
@@ -175,7 +175,7 @@ def _grouped(
             if name is not None and not printed:  # what the path gave is no name
                 given = name
         known = bool(printed) or name is not None
-        kind: SourceKind = "classkick" if sidebars else "other"
+        kind: SourceKind = "slide_export" if sidebars else "other"
         found = _Submission(
             file, data, modified, pdf, kind, given, name or given, known
         )

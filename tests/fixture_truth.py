@@ -18,6 +18,8 @@ from autograder2.workspace import Workspace, read_model, write_model
 FIXTURES = Path(__file__).parent / "fixtures" / "synthetic"
 SUBMISSIONS = sorted(FIXTURES.glob("* - *.pdf"))
 SPEC = read_model(FIXTURES / "spec.json", Spec)
+# The same assignment, two students who wrote on the blank's own pages: no slides.
+ANNOTATED_SUBMISSIONS = sorted((FIXTURES.parent / "annotated").glob("* - *.pdf"))
 # A second, small assignment of two pages, whose students put their names in
 # different places: each name is a set-aside block of the truth's map.
 QUIZ = Path(__file__).parent / "fixtures" / "masking"
@@ -46,7 +48,10 @@ class SubmissionTruth(Schema):
         "letters-listed",
         "small-writing",
         "low-resolution",
-        "not-classkick",
+        "not-slide-export",
+        # The same assignment written on the blank's own pages (fixtures/annotated).
+        "typed-on-blank",
+        "ink-on-blank",
         # The quiz's (fixtures/masking): where a student writes their name.
         "name-on-name-line",
         "name-in-corner",
@@ -66,7 +71,7 @@ class SubmissionTruth(Schema):
         "only-choice",
     ]
     student_name: str
-    source_kind: Literal["classkick", "other"]
+    source_kind: Literal["slide_export", "other"]
     pages: list[IngestPage]
     # Per page, the clockwise degrees that turn the student's work upright.
     rotations: list[Literal[0, 90, 180, 270]]

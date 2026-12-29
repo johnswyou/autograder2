@@ -166,7 +166,7 @@ def render_blank(workspace: Workspace) -> list[render.Page]:
     """Every page of `workspace.blank_pdf`, each image also saved as its
     `key_page`."""
     with render.open_pdf(workspace.blank_pdf) as pdf:
-        kind = "classkick" if render.classkick_sidebars(pdf) else "other"
+        kind = "slide_export" if render.slide_export_sidebars(pdf) else "other"
         pages = [render.render_page(page, kind) for page in pdf]
     for number, page in enumerate(pages, 1):
         path = workspace.key_page(number)
