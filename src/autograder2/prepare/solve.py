@@ -164,6 +164,8 @@ def problems(parts: Sequence[Part], found: Solution) -> list[str]:
                 wrong.append(f"{part.id}: choices must be among {part.options}")
             if part.response_type == "multiple_choice" and len(answer.choices) != 1:
                 wrong.append(f"{part.id}: a multiple_choice answer has one choice")
+        elif not 0 <= (answer.rel_tol or 0) < 1:  # `key check` refuses it too
+            wrong.append(f"{part.id}: rel_tol is a fraction from 0 to below 1")
     return wrong
 
 

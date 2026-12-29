@@ -269,6 +269,12 @@ def solution(
             ],
         ),
         (
+            solution(
+                ("Q1.a", {"choices": ["B"]}), ("Q1.b", {"value": 50.0, "rel_tol": 1.0})
+            ),
+            ["Q1.b: rel_tol is a fraction from 0 to below 1"],
+        ),
+        (
             solution(("Q1.a", {"choices": ["E", "B"]}), ("Q1.b", {"expression": "2"})),
             [
                 "Q1.a: choices must be among ['A', 'B', 'C']",
@@ -281,7 +287,14 @@ def solution(
             ["Q1.a: a multiple_choice answer cannot fill ['accept_also']"],
         ),
     ],
-    ids=["fits", "missing and foreign", "repeated and empty", "wrong fields", "also"],
+    ids=[
+        "fits",
+        "missing and foreign",
+        "repeated and empty",
+        "tolerance",
+        "wrong fields",
+        "also",
+    ],
 )
 def test_a_solution_is_checked_against_the_parts_of_its_problem(
     found: Solution, problems: list[str]
