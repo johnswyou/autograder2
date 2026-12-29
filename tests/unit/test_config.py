@@ -134,8 +134,25 @@ def test_api_key_comes_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> 
     assert openrouter_api_key() == "sk-test"
 
 
-def test_missing_api_key_raises_a_clear_error(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("stray", ["\r", "\n", " ", "\r\n"])
+def test_white_space_around_the_api_key_is_dropped(
+    monkeypatch: pytest.MonkeyPatch, stray: str
+) -> None:
+    # httpx refuses a header that ends in one, in a message that shows the key.
+    monkeypatch.setenv("OPENROUTER_API_KEY", f"{stray}sk-test{stray}")
+
+    key = openrouter_api_key()
+
+    assert key == "sk-test" and repr(key) == "'<secret>'"
+
+
+@pytest.mark.parametrize("value", [None, "", " \r\n"])
+def test_missing_api_key_raises_a_clear_error(
+    monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    if value is not None:
+        monkeypatch.setenv("OPENROUTER_API_KEY", value)
 
     with pytest.raises(ConfigError, match="OPENROUTER_API_KEY is not set"):
         openrouter_api_key()

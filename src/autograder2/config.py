@@ -78,11 +78,12 @@ def load_config(path: Path = Path("autograder2.toml")) -> Config:
 def openrouter_api_key() -> str:
     """Return the OpenRouter API key from the environment, as a `Secret`: its repr
     is a mask. No plain copy is bound to a name here."""
-    if not os.environ.get("OPENROUTER_API_KEY"):
+    if not os.environ.get("OPENROUTER_API_KEY", "").strip():
         raise ConfigError(
             "OPENROUTER_API_KEY is not set. Export your OpenRouter API key in it."
         )
-    return Secret(os.environ["OPENROUTER_API_KEY"])
+    # A line ending left on it would be refused in a message that shows the key.
+    return Secret(os.environ["OPENROUTER_API_KEY"].strip())
 
 
 class Lock(BaseModel):
