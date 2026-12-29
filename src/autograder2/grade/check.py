@@ -43,11 +43,11 @@ BARE_AGREES = (
 BARE = (
     "No unit is stated, and the number does not agree with the key's in the key's unit."
 )
-# Whole numbers with no unit, within tolerance and not equal.
+# Whole numbers with no unit the check reads, within tolerance and not equal.
 NEAR_WHOLE = (
     "The value is near the key's and not equal to it, and both are whole numbers with"
-    " no unit. It is wrong if the answer is a count, a year or an exact calculation,"
-    " and right only if it is an estimate."
+    " no unit of measurement. It is wrong if the answer is a count, a year or an exact"
+    " calculation, and right only if it is an estimate."
 )
 _ROOT2, _ROOT3 = math.sqrt(2), math.sqrt(3)
 
@@ -149,8 +149,14 @@ def _in_unit(part: KeyPart, stated: FinalAnswer, policies: Policies) -> Check:
         unit = _unit(said) if said else key_unit
     except pint.PintError:
         key_unit = unit = None
+    measured = bool((answer.unit or "").strip())
     if key_unit is None or unit is None:
-        return Check(UNSURE, "A unit is not one the check can read.")
+        # Money or a count of things: the numbers compare as they are written.
+        if said and said.casefold() != (answer.unit or "").strip().casefold():
+            return Check(UNSURE, "A unit is not one the check can read.")
+        key_unit = unit = _unit("")
+        measured = False
+    assert key_unit is not None and unit is not None  # no unit reads as none
     rel_tol = policies.rel_tol if answer.rel_tol is None else answer.rel_tol
     keys = [x for x in [answer.value, *answer.accept_also] if x is not None]
     # Decimal arithmetic with an infinity does not raise: it would match anything.
@@ -181,7 +187,7 @@ def _in_unit(part: KeyPart, stated: FinalAnswer, policies: Policies) -> Check:
     except pint.PintError:
         return Check(UNSURE, "A unit is not one the check can read.")
     if (
-        not (answer.unit or "").strip()
+        not measured
         and written not in targets
         and any(how and _whole(t) for how, t in zip(found, targets, strict=False))
         and _whole(written)
