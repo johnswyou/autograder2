@@ -153,6 +153,9 @@ FORCE = DiagramElement(label="N", kind="force", direction="up", position=None)
             UNSURE,
         ),
         ("numeric", {"value": NAN}, {"value": 5}, UNSURE),
+        # Near is not equal for a count or a sum: the referee decides.
+        ("numeric", {"value": 57}, {"value": 56}, UNSURE),
+        ("numeric", {"value": 57}, {"value": 75}, DIFFER),
         # An answer without what its type needs differs, on either side.
         ("numeric", {"value": 2.5, "unit": "m"}, {"unit": "m"}, DIFFER),
         ("numeric", {"unit": "m"}, {"value": 2.5, "unit": "m"}, DIFFER),
@@ -199,6 +202,8 @@ FORCE = DiagramElement(label="N", kind="force", direction="up", position=None)
         "minus infinity against infinity",
         "infinity among both sides' alternatives",
         "nan on one side",
+        "whole numbers one apart",
+        "whole numbers far apart",
         "no second value",
         "no first value",
         "no expression",
@@ -247,6 +252,9 @@ def test_a_comparison_that_raises_differs_and_is_logged(
         ("sqrt(2*8)", {"value": 4.0}, PASSES),
         ("9.8*sin(30*pi/180)", {"value": 4.9, "unit": "m/s^2"}, PASSES),
         ("sqrt(2*9)", {"value": 4.0}, WRONG),
+        ("7*8", {"value": 57}, WRONG),
+        ("sqrt(56)^2", {"value": 56}, PASSES),
+        ("1010*9.81", {"value": 9900}, PASSES),
         ("sqrt(2*8", {"value": 4.0}, UNREAD),
         ("2*m*8", {"value": 4.0}, UNREAD),  # a name, not a number
         ("", {"value": 4.0}, UNREAD),
@@ -256,6 +264,9 @@ def test_a_comparison_that_raises_differs_and_is_logged(
         "gives it",
         "radians",
         "does not",
+        "whole and one off",
+        "whole but for the arithmetic",
+        "rounded to a whole number",
         "unparseable",
         "a name",
         "none",

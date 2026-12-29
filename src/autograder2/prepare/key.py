@@ -26,7 +26,7 @@ from ruamel.yaml.scalarstring import DoubleQuotedScalarString, LiteralScalarStri
 
 from autograder2.schemas.common import PrintedPoints
 from autograder2.schemas.key import Answer, Key, KeyPart, PointConstraint, Policies
-from autograder2.schemas.spec import Part, Spec
+from autograder2.schemas.spec import CHOICE_TYPES, Part, Spec
 from autograder2.workspace import Workspace
 
 # --- key.yaml ----------------------------------------------------------------------
@@ -268,12 +268,8 @@ def check(key: Key, spec: Spec) -> list[str]:
     ]
     if step <= 0:
         problems.append(f"the point step is {number(step)}, not above zero")
-    # Below zero the answer check takes it as zero: here only, not in the schema the
-    # solver answers to.
-    if key.policies.rel_tol < 0:
-        problems.append(
-            f"policies.rel_tol is {number(key.policies.rel_tol)}, below zero"
-        )
+    problems += _tolerance("policies.rel_tol", key.policies.rel_tol)
+    printed = {part.id: part.options for part in spec.parts}
 
     def on_step(what: str, value: Decimal) -> None:
         if step <= 0:
@@ -298,8 +294,20 @@ def check(key: Key, spec: Spec) -> list[str]:
             for other in part.depends_on
             if other not in ids[:index]
         ]
-        if (tol := part.answer.rel_tol) is not None and tol < 0:
-            problems.append(f"{part.id}: answer.rel_tol is {number(tol)}, below zero")
+        problems += _tolerance(f"{part.id}: answer.rel_tol", part.answer.rel_tol)
+        if part.response_type in CHOICE_TYPES:
+            labels = {o.strip().casefold() for o in printed.get(part.id, [])}
+            problems += [
+                f"{part.id}: {c} is not one of its options,"
+                f" {', '.join(printed[part.id])}"
+                for c in part.answer.choices
+                if labels and c.strip().casefold() not in labels
+            ]
+            if len(part.criteria) > 1 or any(c.partial for c in part.criteria):
+                problems.append(
+                    f"{part.id} is a choice, which code scores in full or not at all:"
+                    " it has one criterion and no partial level"
+                )
         if not part.criteria:
             problems.append(f"{part.id} has no criteria")
         for c in part.criteria:
@@ -324,6 +332,17 @@ def check(key: Key, spec: Spec) -> list[str]:
         f"{id} is in the key but not in the spec" for id in ids if id not in in_spec
     ]
     return problems
+
+
+def _tolerance(what: str, value: float | None) -> list[str]:
+    """Why a relative tolerance is no use. Below zero the answer check takes it as
+    zero, and from 1 on it matches almost anything: refused here only, not in the
+    schema the solver answers to."""
+    if value is None or 0 <= value < 1:
+        return []
+    if value < 0:
+        return [f"{what} is {number(value)}, below zero"]
+    return [f"{what} is {number(value)}, and it is a fraction: 2% is 0.02"]
 
 
 # --- points -------------------------------------------------------------------------

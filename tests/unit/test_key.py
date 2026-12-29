@@ -439,6 +439,38 @@ def edited(change: Callable[[dict[str, Any]], object]) -> Key:
             edited(lambda p: p["Q4.b"]["answer"].update(rel_tol=-0.5)),
             "Q4.b: answer.rel_tol is -0.5, below zero",
         ),
+        (
+            KEY.model_copy(
+                update={"policies": KEY.policies.model_copy(update={"rel_tol": 2})}
+            ),
+            "policies.rel_tol is 2, and it is a fraction: 2% is 0.02",
+        ),
+        (
+            edited(lambda p: p["Q4.b"]["answer"].update(rel_tol=1)),
+            "Q4.b: answer.rel_tol is 1, and it is a fraction: 2% is 0.02",
+        ),
+        (
+            edited(lambda p: p["Q2"]["answer"].update(choices=["D", "F"])),
+            "Q2: F is not one of its options, A, B, C, D, E",
+        ),
+        (
+            edited(
+                lambda p: p["Q2"]["criteria"][0].update(
+                    partial=[{"points": "0.5", "when": "Chooses B."}]
+                )
+            ),
+            "Q2 is a choice, which code scores in full or not at all: it has one"
+            " criterion and no partial level",
+        ),
+        (
+            edited(
+                lambda p: p["Q2"]["criteria"].append(
+                    p["Q2"]["criteria"][0] | {"id": "Q2.c2"}
+                )
+            ),
+            "Q2 is a choice, which code scores in full or not at all: it has one"
+            " criterion and no partial level",
+        ),
     ],
     ids=[
         "criterion of another part",
@@ -454,6 +486,11 @@ def edited(change: Callable[[dict[str, Any]], object]) -> Key:
         "zero points",
         "tolerance below zero",
         "a part's tolerance below zero",
+        "tolerance in percent",
+        "a part's tolerance in percent",
+        "a choice not printed",
+        "a partial level on a choice",
+        "two criteria on a choice",
     ],
 )
 def test_key_check_reports_each_problem_with_exit_code_1(

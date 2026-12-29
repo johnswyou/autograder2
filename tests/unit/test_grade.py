@@ -299,6 +299,17 @@ def test_a_choice_part_earns_full_points_only_for_the_key_s_set_of_options(
         ("multiple_choice", ["C"], ["C", " c"], True, "Chooses C,  c, the answer."),
         ("multiple_select", ["A", "C"], ["C", "A"], True, "Chooses C, A, the answer."),
         ("multiple_select", ["A", "C"], ["A"], False, "Chooses A; the answer is A, C."),
+        # A key that lists two on a one-answer question accepts either.
+        ("multiple_choice", ["C", "D"], ["C"], True, "Chooses C, the answer."),
+        ("multiple_choice", ["C", "D"], ["d"], True, "Chooses d, the answer."),
+        (
+            "multiple_choice",
+            ["C", "D"],
+            ["A"],
+            False,
+            "Chooses A; the answer is C or D.",
+        ),
+        ("multiple_choice", ["C", "D"], ["C", "D"], False, "Two or more options are"),
     ],
     ids=[
         "one option right",
@@ -309,6 +320,10 @@ def test_a_choice_part_earns_full_points_only_for_the_key_s_set_of_options(
         "the same option twice",
         "the full set",
         "a partial set",
+        "one of two accepted",
+        "the other of two accepted",
+        "neither of two accepted",
+        "both of two accepted",
     ],
 )
 def test_two_options_marked_where_the_key_has_one_score_zero_by_code(

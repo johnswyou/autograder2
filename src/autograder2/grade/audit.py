@@ -32,8 +32,23 @@ from typing import Literal
 from pydantic import PositiveInt
 
 from autograder2 import prompts
-from autograder2.grade.check import MATCH, NO_MATCH, OTHER_UNIT, check_answer, converts
-from autograder2.grade.grade import PARAMS, ROLE, finals, graded_from, levels, options
+from autograder2.grade.check import (
+    MATCH,
+    NEAR_WHOLE,
+    NO_MATCH,
+    OTHER_UNIT,
+    check_answer,
+    converts,
+)
+from autograder2.grade.grade import (
+    PARAMS,
+    ROLE,
+    finals,
+    graded_from,
+    levels,
+    options,
+    right,
+)
 from autograder2.llm.client import Gateway, StopError, ask_checked
 from autograder2.llm.client import Part as Content
 from autograder2.llm.models import ModelInfo
@@ -324,11 +339,10 @@ def _side(
     judge it: options as `by_code` compares them; else the answer check under the
     assignment's policies, units not required. "Cannot tell" is on neither side,
     except a number in a unit read and convertible to the key's that does not match
-    after conversion."""
+    after conversion, and a whole number near the key's and not equal to it."""
     stated = reading.final_answer
     if kind in CHOICE_TYPES:
-        same = options(stated.choices) == options(part.answer.choices)
-        return "key" if same else "other"
+        return "key" if right(part, stated.choices) else "other"
     found = check_answer(
         part, reading, policies.model_copy(update={"require_units": False})
     )
@@ -337,6 +351,8 @@ def _side(
     if found.verdict == MATCH:
         return "key"
     if found.verdict == NO_MATCH:
+        return "other"
+    if found.reason == NEAR_WHOLE:
         return "other"
     convertible = converts(stated.unit or "", part.answer.unit or "")
     return "other" if found.reason == OTHER_UNIT and convertible else None

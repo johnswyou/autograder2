@@ -34,6 +34,21 @@ POINTS = 6  # where two expressions are evaluated
 # Why a number in a unit other than the key's, which does not match as read, is
 # "cannot tell": a unit Pint misread could make it match.
 OTHER_UNIT = "The answer is in a unit other than the key's, and does not match as read."
+# A number with no unit where the policies require one: the page may print the unit
+# (`____ cm`), and a reading leaves out what the page prints.
+BARE_AGREES = (
+    "The number agrees with the key's, and no unit is stated. The policies require"
+    " one, unless the page prints it beside the answer."
+)
+BARE = (
+    "No unit is stated, and the number does not agree with the key's in the key's unit."
+)
+# Whole numbers with no unit, within tolerance and not equal.
+NEAR_WHOLE = (
+    "The value is near the key's and not equal to it, and both are whole numbers with"
+    " no unit. It is wrong if the answer is a count, a year or an exact calculation,"
+    " and right only if it is an estimate."
+)
 _ROOT2, _ROOT3 = math.sqrt(2), math.sqrt(3)
 
 _FUNCTIONS: dict[str, Callable[[complex], complex]] = {
@@ -116,12 +131,19 @@ def check_answer(part: KeyPart, reading: Reading, policies: Policies) -> Check |
 
 
 def _number(part: KeyPart, stated: FinalAnswer, policies: Policies) -> Check:
+    found = _in_unit(part, stated, policies)
+    bare = not (stated.unit or "").strip() and (part.answer.unit or "").strip()
+    if not (bare and policies.require_units) or found.verdict == UNSURE:
+        return found
+    return Check(UNSURE, BARE_AGREES if found.verdict == MATCH else BARE)
+
+
+def _in_unit(part: KeyPart, stated: FinalAnswer, policies: Policies) -> Check:
+    """The check of the stated number, one with no unit taken in the key's."""
     answer = part.answer
     if stated.value is None:
         return Check(UNSURE, "No value is stated.")
     said = (stated.unit or "").strip()
-    if not said and (answer.unit or "").strip() and policies.require_units:
-        return Check(NO_MATCH, "No unit is stated, and the policies require one.")
     try:
         key_unit = _unit(answer.unit or "")
         unit = _unit(said) if said else key_unit
@@ -134,7 +156,8 @@ def _number(part: KeyPart, stated: FinalAnswer, policies: Policies) -> Check:
     # Decimal arithmetic with an infinity does not raise: it would match anything.
     if not all(math.isfinite(x) for x in [stated.value, rel_tol, *keys]):
         return Check(UNSURE, "A value or the tolerance is not a finite number.")
-    tol, figures = Decimal(str(rel_tol)), not policies.penalise_sig_figs
+    tol = Decimal(str(rel_tol))
+    figures = not policies.penalise_sig_figs and tol > 0  # zero asks for the exact one
     written = Decimal(str(stated.value))
     targets = [Decimal(str(x)) for x in keys]
     try:
@@ -157,6 +180,13 @@ def _number(part: KeyPart, stated: FinalAnswer, policies: Policies) -> Check:
         found = []
     except pint.PintError:
         return Check(UNSURE, "A unit is not one the check can read.")
+    if (
+        not (answer.unit or "").strip()
+        and written not in targets
+        and any(how and _whole(t) for how, t in zip(found, targets, strict=False))
+        and _whole(written)
+    ):
+        return Check(UNSURE, NEAR_WHOLE)
     for n, how in enumerate(found):
         whose = "a value the key also accepts" if n else "the key's value"
         if how == "within":
@@ -189,15 +219,19 @@ def _how(
     """How a stated value agrees with a key value: "within" tolerance (`value` and
     `want` in the key's unit; a key of zero takes the tolerance as absolute),
     "rounded" (the value as `written` is the key value `mine`, in the student's unit,
-    rounded to two figures or more), "one figure" (the same, but `written` has fewer
-    than two significant digits), or "" (neither). The reading keeps no trailing
-    zeros, so any rounding of two figures or more counts."""
+    rounded, and `written` has two significant digits or more), "one figure" (the
+    same, but it has one: 40 may be 42 rounded to one figure, or 40.2 to two), or ""
+    (neither). The reading keeps no trailing zeros, so it cannot show which."""
     if abs(value - want) <= tol * (abs(want) or 1):
         return "within"
-    if figures and any(written == _figures(mine, k) for k in range(2, 18)):
+    if figures and any(written == _figures(mine, k) for k in range(1, 18)):
         digits = len(written.normalize().as_tuple().digits)
         return "rounded" if digits >= 2 else "one figure"
     return ""
+
+
+def _whole(x: Decimal) -> bool:
+    return x == x.to_integral_value()
 
 
 @functools.cache

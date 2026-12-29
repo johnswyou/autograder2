@@ -9,7 +9,14 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from autograder2.grade import check
-from autograder2.grade.check import MATCH, NO_MATCH, UNSURE, check_answer
+from autograder2.grade.check import (
+    BARE,
+    BARE_AGREES,
+    MATCH,
+    NO_MATCH,
+    UNSURE,
+    check_answer,
+)
 from autograder2.schemas.key import Key, KeyPart, Policies
 from autograder2.schemas.reading import FinalAnswer, Reading
 from tests.fixture_truth import FIXTURES, answer
@@ -88,7 +95,7 @@ NUMBERS: list[tuple[str, dict[str, Any], float | None, str | None, Policies, str
     ("MA for A, converted", {"value": 3, "unit": "A"}, 3000, "MA", ON, UNSURE),
     ("M/S, rounded", {"value": 14.7, "unit": "m/s"}, 15, "M/S", ON, UNSURE),
     # The key's own unit as read: the same, or one it converts to by exactly 1.
-    ("the same unit, wrong", ACCEL, 3.0, "m/s^2", ON, NO_MATCH),
+    ("the same unit, wrong", ACCEL, 3.6, "m/s^2", ON, NO_MATCH),
     ("N m for J, wrong", {"value": 10, "unit": "J"}, 12, "N m", ON, NO_MATCH),
     ("N m for J", {"value": 10, "unit": "J"}, 10, "N m", ON, MATCH),
     ("M/S for m/s", {"value": 2.5, "unit": "m/s"}, 2.5, "M/S", ON, UNSURE),
@@ -108,7 +115,23 @@ NUMBERS: list[tuple[str, dict[str, Any], float | None, str | None, Policies, str
     ("degrees for a pure number", {"value": 30}, 30, "degrees", ON, UNSURE),
     ("percent for a pure number", {"value": 25}, 25, "percent", ON, UNSURE),
     ("Mm for mm, wrong number", {"value": 5, "unit": "mm"}, 7, "Mm", ON, UNSURE),
-    ("no unit, units required", ACCEL, 2.5, None, ON, NO_MATCH),
+    # The page may print the unit, and the reading leaves out what the page prints.
+    ("no unit, units required", ACCEL, 2.5, None, ON, UNSURE),
+    ("no unit, units required, wrong", ACCEL, 9, None, ON, UNSURE),
+    ("no unit on a zero", {"value": 0, "unit": "N"}, 0, None, ON, UNSURE),
+    # Counts, years and exact results: near is not equal.
+    ("a sum ten off", {"value": 632}, 622, None, ON, UNSURE),
+    ("a product one off", {"value": 56}, 57, None, ON, UNSURE),
+    ("a year", {"value": 1945}, 1914, None, ON, UNSURE),
+    ("a year, rounded", {"value": 1492}, 1500, None, ON, UNSURE),
+    ("a whole number far off", {"value": 56}, 65, None, ON, NO_MATCH),
+    ("the same whole number", {"value": 56}, 56, None, ON, MATCH),
+    ("another whole number", {"value": 56, "accept_also": [57]}, 57, None, ON, MATCH),
+    ("a whole number for a decimal", {"value": 56.4}, 56, None, ON, MATCH),
+    ("whole numbers measured", {"value": 9930, "unit": "N"}, 9900, "N", ON, MATCH),
+    ("no tolerance, near", {"value": 1.25, "rel_tol": 0}, 1.26, None, ON, NO_MATCH),
+    ("no tolerance, rounded", {"value": 12.35, "rel_tol": 0}, 12, None, ON, NO_MATCH),
+    ("no tolerance, equal", {"value": 12.35, "rel_tol": 0}, 12.35, None, ON, MATCH),
     ("no unit, units not required", ACCEL, 2.5, None, OFF, MATCH),
     ("no unit, not required, wrong", ACCEL, 2.0, None, OFF, NO_MATCH),
     ("no unit for a pure number", {"value": -4.0}, -4.0, None, ON, MATCH),
@@ -121,10 +144,12 @@ NUMBERS: list[tuple[str, dict[str, Any], float | None, str | None, Policies, str
         ON,
         MATCH,
     ),
-    ("neither value", {**ACCEL, "accept_also": [3.3]}, 3.0, "m/s^2", ON, NO_MATCH),
+    ("neither value", {**ACCEL, "accept_also": [3.3]}, 3.6, "m/s^2", ON, NO_MATCH),
     ("rounded to two figures", {"value": 14.7, "unit": "m"}, 15, "m", ON, MATCH),
     ("rounded, outside tolerance", {"value": 1.46, "unit": "m"}, 1.5, "m", ON, MATCH),
-    ("rounded to one figure", {"value": 1.46, "unit": "m"}, 1, "m", ON, NO_MATCH),
+    ("rounded to one figure", {"value": 1.46, "unit": "m"}, 1, "m", ON, UNSURE),
+    ("40 for 42.02", {"value": 42.02, "unit": "m/s"}, 40, "m/s", ON, UNSURE),
+    ("30 for 42.02", {"value": 42.02, "unit": "m/s"}, 30, "m/s", ON, NO_MATCH),
     # The reading cannot tell 1 from 1.0, so a one-figure rounding is no match.
     ("1 for 1.04", {"value": 1.04, "unit": "m"}, 1, "m", ON, UNSURE),
     ("2 for 1.96", {"value": 1.96, "unit": "m"}, 2, "m", ON, UNSURE),
@@ -309,6 +334,17 @@ def test_an_expression_is_held_to_its_part_s_tolerance_else_the_policies(
     verdict, reason = found
     assert check_of is not None and check_of.verdict == verdict
     assert reason is None or check_of.reason == reason
+
+
+@pytest.mark.parametrize(
+    ("value", "agrees"), [(2.5, True), (9.0, False)], ids=["the key's", "another"]
+)
+def test_the_reason_for_a_bare_number_says_whether_the_number_agrees(
+    value: float, agrees: bool
+) -> None:
+    found = check_answer(numeric(**ACCEL), stated(value=value), ON)
+
+    assert found is not None and found.reason == (BARE_AGREES if agrees else BARE)
 
 
 def test_the_table_has_forty_pairs_or_more() -> None:

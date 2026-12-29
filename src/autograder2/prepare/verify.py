@@ -11,6 +11,7 @@ comparison that fails leaves its parts unverified, never verified."""
 
 import hashlib
 import json
+import math
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -383,14 +384,18 @@ def ruled(wanted: Sequence[str], found: Rulings) -> list[str]:
 
 def arithmetic(found: PartSolution, policies: Policies) -> str | None:
     """The arithmetic check of `found`: None when its answer states no value, else
-    `PASSES` when its computation gives the value within the answer's tolerance,
-    else `UNREAD` or `WRONG`."""
+    `PASSES` when its computation gives the value within the answer's tolerance (a
+    whole number that is another one is wrong however near), else `UNREAD` or
+    `WRONG`."""
     value = found.answer.value
     if value is None:
         return None
     got = evaluate(found.computation)
     if got is None:
         return UNREAD
+    whole = value.is_integer() and math.isclose(got, round(got), abs_tol=1e-9)
+    if whole and round(got) != value:
+        return WRONG
     tol = policies.rel_tol if found.answer.rel_tol is None else found.answer.rel_tol
     return PASSES if abs(got - value) <= tol * (abs(value) or 1) else WRONG
 

@@ -1029,6 +1029,23 @@ def test_the_key_check_on_numbers(
     assert suspect(part, FULL.policies, readings) == want
 
 
+def test_a_choice_the_key_also_accepts_is_on_the_key_s_side() -> None:
+    q2 = PARTS["Q2"]
+    either = q2.answer.model_copy(update={"choices": ["D", "A"]})
+    part = q2.model_copy(update={"answer": either})
+
+    assert suspect(part, FULL.policies, choices(*["A"] * 5, "D", "D")) is None
+
+
+def test_a_class_that_shares_another_whole_number_is_not_on_the_key_s_side() -> None:
+    sum_of = Q4B.answer.model_copy(update={"value": 632, "unit": None})
+    part = Q4B.model_copy(update={"answer": sum_of})
+
+    found = suspect(part, FULL.policies, values(*[(622, None)] * 6, (632, None)))
+
+    assert found == Suspect(shared=6, answered=7, answer="622")
+
+
 def test_blank_and_unreadable_responses_are_not_answers() -> None:
     blank = reading("Q2", [], status="blank", medium=None, legibility=None)
     unreadable = reading("Q2", [], status="unreadable", legibility="poor")

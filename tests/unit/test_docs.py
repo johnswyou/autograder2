@@ -36,6 +36,7 @@ from autograder2.llm.models import recheck_providers
 from autograder2.prepare.key import save_key
 from autograder2.prepare.parse import parse
 from autograder2.schemas import key as key_schema
+from autograder2.schemas.common import ResponseType
 from autograder2.schemas.flags import SEVERITY, FlagCode
 from autograder2.schemas.key import Key
 from autograder2.workspace import Workspace, read_model
@@ -247,7 +248,7 @@ def test_the_flag_table_gives_each_code_its_severity() -> None:
 @pytest.mark.parametrize("name", DOCS)
 def test_every_name_in_code_is_one_the_tool_has(name: str, replayed: Workspace) -> None:
     """A word with an underscore in a code span is a flag code, a setting, a field
-    of the key or the lock, or a column of an output file."""
+    of the key or the lock, a response type, or a column of an output file."""
     columns: set[str] = set()
     for path in (replayed.root / "out").glob("*.csv"):
         with path.open(encoding="utf-8-sig") as file:
@@ -259,6 +260,7 @@ def test_every_name_in_code_is_one_the_tool_has(name: str, replayed: Workspace) 
         for f in model.model_fields
     }
     known = {*FlagCode, *SETTINGS, *Lock.model_fields, *fields, *columns}
+    known |= {*get_args(ResponseType)}
     named = {s for s in spans(DOCS[name]) if SNAKE.fullmatch(s)}
     assert named <= known, named - known
 

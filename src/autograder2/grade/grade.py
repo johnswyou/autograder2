@@ -317,17 +317,19 @@ def graded_from(part: KeyPart, readings: Mapping[str, ReadingRecord]) -> str:
 
 def by_code(part: KeyPart, reading: Reading) -> Grade:
     """The grade code gives a part read blank (zero on every criterion) or a choice
-    part with an option read (full points when the options read are the key's,
-    compared without regard to case or surrounding space, else zero; two or more
-    options where the key has one are zero, as contradictory answers)."""
+    part with an option read (full points when `right` holds, else zero; two or more
+    options where the question has one answer are zero, as contradictory answers)."""
     read = reading.final_answer.choices
+    single = part.response_type == "multiple_choice"
+    one = single or len(options(part.answer.choices)) == 1
     if reading.status == "blank":
         earned, why = False, "No response."
-    elif len(options(part.answer.choices)) == 1 and len(options(read)) > 1:
+    elif one and len(options(read)) > 1:
         earned, why = False, "Two or more options are marked; the question has one."
     else:
-        earned = options(read) == options(part.answer.choices)
-        chosen, answer = ", ".join(read), ", ".join(part.answer.choices)
+        earned = right(part, read)
+        either = " or " if single else ", "
+        chosen, answer = ", ".join(read), either.join(part.answer.choices)
         why = (
             f"Chooses {chosen}, the answer."
             if earned
@@ -461,6 +463,16 @@ def levels(criterion: Criterion) -> list[Decimal]:
     return sorted(
         {Decimal(0), criterion.points, *(x.points for x in criterion.partial)}
     )
+
+
+def right(part: KeyPart, read: Sequence[str]) -> bool:
+    """Whether the options `read` earn the choice part, compared without regard to
+    case or surrounding space: the key's, or on a multiple-choice part one of them,
+    since a key that lists two on a question with one answer accepts either."""
+    said, key = options(read), options(part.answer.choices)
+    if part.response_type == "multiple_choice":
+        return len(said) == 1 and said <= key
+    return said == key
 
 
 def options(labels: Sequence[str]) -> set[str]:
