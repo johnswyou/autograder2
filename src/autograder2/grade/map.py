@@ -16,7 +16,7 @@ from pydantic import BaseModel, PositiveInt, TypeAdapter, ValidationError
 
 from autograder2 import prompts
 from autograder2.imaging import prep
-from autograder2.llm.client import Gateway, ask_checked, finish_all
+from autograder2.llm.client import Gateway, StopError, ask_checked, finish_all
 from autograder2.llm.client import Part as Content
 from autograder2.llm.models import ModelInfo
 from autograder2.schemas.common import Box, PartId, Provenance, Schema
@@ -107,9 +107,30 @@ async def map_student(
     return what was written. With `mask_names` each inventory call also asks where
     a student's name is on the page. Raises `StageError` if the map still fails its
     checks after one more resolve call; no map is left then, not even an earlier
-    one."""
+    one, but for a failure that stops the whole run."""
+    try:
+        mapped = await _mapped(
+            workspace, student, spec, gateway, model, image_budget, mask_names
+        )
+    except StopError:  # nothing reads the map in this run, and a report still can
+        raise
+    except Exception:
+        workspace.map_json(student).unlink(missing_ok=True)
+        raise
+    write_model(workspace.map_json(student), mapped)
+    return mapped
+
+
+async def _mapped(
+    workspace: Workspace,
+    student: str,
+    spec: Spec,
+    gateway: Gateway,
+    model: ModelInfo,
+    image_budget: int,
+    mask_names: bool,
+) -> MapRecord:
     record = read_model(workspace.ingest_json(student), IngestRecord)
-    workspace.map_json(student).unlink(missing_ok=True)
     inventory_prompt = prompts.load("map", "inventory")
     asked = NamedInventory if mask_names else Inventory
     if mask_names:
@@ -200,7 +221,7 @@ async def map_student(
     )
     both = (inventory_prompt[1] + resolve_prompt[1]).encode()
     found_map = to_map(found, blocks)
-    mapped = MapRecord(
+    return MapRecord(
         provenance=Provenance(
             key_part_hash=None,
             prompt_version=hashlib.sha256(both).hexdigest()[:12],
@@ -209,8 +230,6 @@ async def map_student(
         pages=[_masked(p, found_map) for p in pages],
         map=found_map,
     )
-    write_model(workspace.map_json(student), mapped)
-    return mapped
 
 
 def problems(

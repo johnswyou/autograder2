@@ -38,6 +38,7 @@ from autograder2.llm.client import (
     Gateway,
     ResponseValidationError,
     StageError,
+    StopError,
 )
 from autograder2.llm.models import ModelInfo
 from autograder2.schemas.common import Provenance
@@ -528,6 +529,20 @@ def test_a_map_that_fails_its_checks_is_resolved_once_more_with_the_failures(
     ]
     assert mapped.map.unanswered == ["Q2.b"]
     assert workspace.map_json(STUDENT).exists()
+
+
+def test_a_run_stopped_in_the_map_stage_leaves_the_earlier_map(tmp_path: Path) -> None:
+    workspace = workspace_with(tmp_path, [page(100), page(120)])
+    workspace.map_json(STUDENT).write_text("{}")  # from an earlier run
+
+    class Broke(Mapper):
+        def __call__(self, request: httpx.Request) -> httpx.Response:
+            return httpx.Response(402, json={"error": {"message": "no credit"}})
+
+    with pytest.raises(StopError):
+        run(workspace, Broke([]))
+
+    assert workspace.map_json(STUDENT).read_text() == "{}"
 
 
 def test_a_map_that_fails_twice_raises_and_leaves_no_map(tmp_path: Path) -> None:

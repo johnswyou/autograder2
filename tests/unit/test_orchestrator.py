@@ -34,7 +34,7 @@ from autograder2.grade.audit import MAX_CASES
 from autograder2.grade.grade import Grades
 from autograder2.grade.ingest import IngestSummary
 from autograder2.grade.read import digest
-from autograder2.llm.client import Gateway
+from autograder2.llm.client import Gateway, StopError
 from autograder2.llm.models import Catalog, ModelInfo, recheck_providers
 from autograder2.orchestrator import (
     PER_PAGE,
@@ -1383,15 +1383,16 @@ def test_the_class_audit_runs_in_grade_past_the_gate_on_the_grader_s_endpoints(
     assert [r["awarded"] for r in rows] == ["1"] * len(NAMES)
 
 
-@pytest.mark.parametrize("how", ["dry run", "gate fails", "dies before the audit"])
-def test_an_earlier_audit_is_removed_only_once_pages_may_be_sent(
+@pytest.mark.parametrize("how", ["dry run", "gate fails", "stopped", "dies in it"])
+def test_an_earlier_audit_is_removed_only_when_the_class_is_audited_again(
     router: OpenRouter, monkeypatch: pytest.MonkeyPatch, how: str
 ) -> None:
-    async def nothing(*args: object) -> None:
-        pass
+    async def nothing(*args: Any) -> None:
+        if how == "stopped":  # as a 402 does
+            args[3].stopped = StopError("no credit left")
 
     async def dies(*args: object) -> None:
-        raise RuntimeError("the run died between grading and the audit")
+        raise RuntimeError("the run died in the audit")
 
     for stage in ("map", "read", "grade"):
         monkeypatch.setattr(f"autograder2.orchestrator.{stage}_student", nothing)
@@ -1406,7 +1407,7 @@ def test_an_earlier_audit_is_removed_only_once_pages_may_be_sent(
     result = runner.invoke(app, [*args, "--dry-run"] if how == "dry run" else args)
 
     assert result.exit_code == (0 if how == "dry run" else 1)
-    assert earlier.exists() == (how != "dies before the audit")
+    assert earlier.exists() == (how != "dies in it")
 
 
 # --- autograder2 regrade --------------------------------------------------------------

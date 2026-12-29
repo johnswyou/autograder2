@@ -87,10 +87,9 @@ async def grade_class(
     """Map, read, read again where the reader was unsure, and grade `students` (the
     ingest's), or run only the `stages` named (`SECOND_GRADE` among them, after
     "grade"), showing each stage's progress and running cost, then audit the
-    class. The earlier audit's files are removed first, so that none can apply to
-    a new grade. Returns each (stage, student key) that failed."""
-    for old in workspace.audit_dir.glob("*.json"):
-        old.unlink()
+    class. The earlier audit's files are removed only then: a run that stops before
+    it leaves the class's findings, such as `key_suspect`, in force. Returns each
+    (stage, student key) that failed."""
     keys = [s.student_key for s in students]
     budget = config.image_budget
     runs: dict[str, Callable[[Gateway, str], Awaitable[object]]] = {
@@ -156,6 +155,8 @@ async def grade_class(
                     check_class(workspace, students, partial(progress.advance, check))
             # On the same gateway: a reading is student work, sent only past the gate.
             if not gw.stopped:
+                for old in workspace.audit_dir.glob("*.json"):
+                    old.unlink()
                 await audit_class(workspace, key, students, gw, models["grader"])
     return failed
 
