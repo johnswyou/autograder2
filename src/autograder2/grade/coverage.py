@@ -16,6 +16,7 @@ cut from the page. `unclaimed_flags`, `unclaimed_lines`, `set_aside_section` and
 `unclaimed_shown` give the report what those files hold, in fixed words."""
 
 import contextlib
+import itertools
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -43,10 +44,10 @@ from autograder2.workspace import Workspace, log_failure, read_model, write_mode
 # flag; but the fixtures are drawn and lossless, and 40 leaves twice the room for
 # the antialiasing and compression of real exports.
 INK = 40
-# A page with ink on more than NEARLY of its background's paper (WHITE_LEVEL or more
-# in every channel) differs from the class's over much of it, and is not compared:
-# another rendering, or a large shaded area. A photo pasted on a fixture slide
-# covers 0.29 to 0.54 of it, the most ink a student added 0.008.
+# A page with ink on more than NEARLY of its background's paper (see `_paper`)
+# differs from the class's over much of it, and is not compared: another rendering,
+# or a large shaded area. A photo pasted on a fixture slide covers 0.29 to 0.54 of
+# it, the most ink a student added 0.008.
 NEARLY = 0.1
 # A page lighter than the background by more than INK on more than LIGHTER of the
 # print, where every other comparable page is dark (a channel under PRINT), is
@@ -55,6 +56,9 @@ NEARLY = 0.1
 # same place 0.079, a slide shifted by one pixel 0.163 and more.
 LIGHTER = 0.12
 PRINT = 128
+# Tinted paper is no more than TINT darker than its commonest tone, as compression
+# leaves it.
+TINT = 8
 # So is a page dark, as print is, on more than BESIDE of the pixels next to the
 # print all but one of the comparable pages have: where the pages of a class sit a
 # pixel or more apart, each one's print runs past the print they share. On the real
@@ -94,6 +98,15 @@ LEFTOVER = (
 ASIDE = (
     "The mapper set a block on page {page} aside while a part has no response, so the"
     " block may be that response. It is listed under Blocks set aside."
+)
+NO_RESPONSE = (
+    "No response was found for {parts}. {why} Look for it in the student's PDF."
+)
+UNCHECKED = "Code could not check {pages} for work the mapper missed."
+FEWER = "The PDF has fewer pages ({pages}) than the blank ({blank})."
+NOT_DRAWN = (
+    "Comments or drawings in the PDF that no page image shows, so no model saw them:"
+    " {pages}. Open the PDF to read them."
 )
 ASIDE_INTRO = (
     "Each block of work the mapper set aside as no part's response, with the"
@@ -183,8 +196,8 @@ def _compare(
 ) -> dict[str, list[CoveragePage]]:
     """Each mapped student's pages, page number by page number: why each was not
     compared, or the patches of ink its map leaves, each patch's image saved. A
-    page of the blank page's size is compared with the blank, or is another
-    rendering; the pages of another size, with their class's background."""
+    page that is the blank's page with work added is compared with the blank, and
+    every other with its class's background."""
     found: dict[str, list[CoveragePage]] = {key: [] for key in maps}
     for number in sorted({p.number for s in students for p in s.pages}):
         sizes = {
@@ -196,26 +209,32 @@ def _compare(
         paths = {key: workspace.student_page(key, number) for key in sizes}
         reasons: dict[str, Reason] = {}
         patches: dict[str, list[list[float]]] = {}
+        rest = dict(sizes)
         blank = _open(workspace.key_page(number))
         size, printed = (0, 0), 0.0
         if blank is not None:
             size = blank.size
             printed = _print(blank).histogram()[255] / (size[0] * size[1])
-            for key in (k for k in maps if sizes.get(k) == size):
-                found_on = _on_blank(workspace, key, maps[key], number, blank)
+            for key in (k for k, s in sizes.items() if s == size):
+                found_on = _on_blank(workspace, key, maps.get(key), number, blank)
+                if found_on is None:  # a picture of the page, as its class's may be
+                    continue
+                del rest[key]
                 if isinstance(found_on, str):
                     reasons[key] = found_on
                 else:
                     patches[key] = found_on
             del blank  # the class's pages are read one at a time
-        rest = {key: s for key, s in sizes.items() if s != size}
         # The size most of these pages have; another is another rendering.
         common = Counter(rest.values()).most_common(1)[0][0] if rest else size
         reasons |= {key: "other rendering" for key, s in rest.items() if s != common}
         background, why = _background(
             {key: paths[key] for key in rest if key not in reasons}, common, printed
         )
-        reasons |= why
+        # The blank's page was there to compare: it is not for want of a class.
+        reasons |= {
+            k: w if rest[k] != size else "other rendering" for k, w in why.items()
+        }
         if background is not None:
             for key in (k for k in rest if k in maps and k not in reasons):
                 with Image.open(paths[key]) as page:
@@ -237,19 +256,20 @@ def _compare(
 def _on_blank(
     workspace: Workspace,
     student: str,
-    mapped: MapRecord,
+    mapped: MapRecord | None,
     number: int,
     blank: Image.Image,
-) -> Reason | list[list[float]]:
+) -> Reason | list[list[float]] | None:
     """The patches of ink `mapped` leaves on the student's page `number`, which
-    ingest recorded at the size of `blank`, against that page of the blank; or why
-    the two are not compared."""
+    ingest recorded at the size of `blank`, against that page of the blank (none
+    with no map); why it is compared with nothing; or None when it is not the
+    blank's page."""
     page = _open(workspace.student_page(student, number))
     if page is None or page.size != blank.size:
         return "unreadable"
     if not shows(page, blank):
-        return "other rendering"
-    return _patches(workspace, student, mapped, number, page, blank)
+        return None
+    return _patches(workspace, student, mapped, number, page, blank) if mapped else []
 
 
 def _patches(
@@ -396,8 +416,15 @@ def _ink(page: Image.Image, background: Image.Image) -> Image.Image:
 
 
 def _paper(background: Image.Image) -> Image.Image:
-    """Where `background` is blank paper or canvas."""
-    return _over(_least(background), WHITE_LEVEL - 1)
+    """Where `background` is blank paper or canvas: near white (WHITE_LEVEL or more
+    in every channel), or, where less than NEARLY of it is, as light as its
+    commonest light tone, the paper's own."""
+    least = _least(background)
+    pixels = least.histogram()
+    level = WHITE_LEVEL
+    if sum(pixels[level:]) < NEARLY * sum(pixels):
+        level = max(range(PRINT, level), key=pixels.__getitem__) - TINT
+    return _over(least, level - 1)
 
 
 def _print(image: Image.Image) -> Image.Image:
@@ -604,8 +631,12 @@ def unclaimed_flags(
 ) -> list[Flag]:
     """`unclaimed_work` on each student, for each page whose stored check found
     leftover ink, each patch linked from `out/`; then, while a part has no
-    response, for each page of a block set aside."""
+    response, for each page of a block set aside. `unanswered_unchecked` once on a
+    student with such a part whose pages were not all checked, or are fewer than the
+    blank's; `not_drawn` once on one whose PDF holds what no page image shows."""
     raised: list[Flag] = []
+    count = itertools.count(1)
+    blank = next(n for n in count if not workspace.key_page(n).is_file()) - 1
     for found in _stored(workspace, students):
         key = found.student.student_key
         details: list[str] = []
@@ -624,9 +655,23 @@ def unclaimed_flags(
         if found.mapped and found.mapped.map.unanswered:
             pages = sorted({b.page for _, b in _blocks(found.mapped)})
             details += [ASIDE.format(page=n) for n in pages]
+        flagged = [(FlagCode.UNCLAIMED_WORK, d) for d in details]
+        if found.mapped and (parts := found.mapped.map.unanswered):
+            pages = found.coverage.pages if found.coverage else []
+            missed = [str(p.number) for p in pages if p.not_compared]
+            has = len(found.student.pages)
+            named = f"page{'s' if len(missed) > 1 else ''} {', '.join(missed)}"
+            why = [UNCHECKED.format(pages=named)] if missed else []
+            why += [FEWER.format(pages=has, blank=blank)] if has < blank else []
+            if why:
+                said = NO_RESPONSE.format(parts=", ".join(parts), why=" ".join(why))
+                flagged.append((FlagCode.UNANSWERED_UNCHECKED, said))
+        if out := [p for p in found.student.pages if p.left_out]:
+            said = ", ".join(f"{p.left_out} on page {p.number}" for p in out)
+            flagged.append((FlagCode.NOT_DRAWN, NOT_DRAWN.format(pages=said)))
         raised += [
-            Flag(code=FlagCode.UNCLAIMED_WORK, part_id=None, student_key=key, detail=d)
-            for d in details
+            Flag(code=code, part_id=None, student_key=key, detail=d)
+            for code, d in flagged
         ]
     return raised
 

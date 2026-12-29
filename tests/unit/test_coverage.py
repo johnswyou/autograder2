@@ -351,18 +351,40 @@ def test_ink_on_a_grey_printed_area_is_not_counted_as_ink_on_the_paper(
     assert holds(patch, work)
 
 
-def test_a_slide_with_no_blank_paper_is_not_compared(tmp_path: Path) -> None:
-    def tinted() -> Image.Image:
-        return ImageChops.multiply(slide(), Image.new("RGB", (W, H), (235, 240, 255)))
+def tinted(tone: tuple[int, int, int]) -> Image.Image:
+    return ImageChops.multiply(slide(), Image.new("RGB", (W, H), tone))
 
-    pages = {"s1": [scribble(tinted(), SPOTS[0])], "s2": [tinted()], "s3": [tinted()]}
+
+@pytest.mark.parametrize("on_blank", [True, False], ids=["the blank's", "the class's"])
+@pytest.mark.parametrize(
+    "tone", [(235, 240, 255), (253, 246, 227)], ids=["pale blue", "cream"]
+)
+def test_a_page_on_tinted_paper_is_compared(
+    tmp_path: Path, tone: tuple[int, int, int], on_blank: bool
+) -> None:
+    pages = {f"s{n}": [scribble(tinted(tone), s)] for n, s in enumerate(SPOTS, 1)}
+    blank = [tinted(tone)] if on_blank else []
+    workspace, students = make_class(tmp_path, pages, blank=blank)
+
+    check_class(workspace, students)
+
+    for n, spot in enumerate(SPOTS, 1):
+        assert stored(workspace, f"s{n}").pages[0].not_compared is None
+        [patch] = patches(workspace, f"s{n}")
+        assert holds(patch, spot)
+
+
+def test_a_dark_slide_has_no_paper_and_is_not_compared(tmp_path: Path) -> None:
+    dark = Image.new("RGB", (W, H), (30, 30, 60))
+    chalk = scribble(dark, SPOTS[0], "white")
+    pages = {"s1": [chalk], "s2": [dark], "s3": [dark]}
     workspace, students = make_class(tmp_path, pages)
 
     check_class(workspace, students)
 
     for key in pages:  # no paper to measure ink on: nothing can be compared
         [page] = stored(workspace, key).pages
-        assert (page.not_compared, page.patches) == ("other rendering", [])
+        assert page.not_compared is not None and page.patches == []
 
 
 @pytest.mark.parametrize("share", [0.15, 0.05])
@@ -540,6 +562,25 @@ def test_scans_of_the_blank_s_size_are_another_rendering_however_many_there_are(
     assert unclaimed_lines(workspace, students)[5] == not_compared(6, rendering=6)
 
 
+def test_pages_of_the_blank_s_size_that_are_not_its_page_are_judged_by_the_class(
+    tmp_path: Path,
+) -> None:
+    # One export tool drew every student's page, and drew the print a little lower
+    # than the blank has it: a picture of the page, not the page.
+    drawn = moved(dense_print(), 2)
+    pages = {f"s{n}": [scribble(drawn, s)] for n, s in enumerate(SPOTS, 1)}
+    pages["s4"] = [scribble(dense_print(), SPOTS[0])]  # the blank's own page
+    workspace, students = make_class(tmp_path, pages, blank=[dense_print()])
+    workspace.map_json("s3").unlink()  # it counts for the background all the same
+
+    check_class(workspace, students)
+
+    for key, spot in (("s1", SPOTS[0]), ("s2", SPOTS[1]), ("s4", SPOTS[0])):
+        assert stored(workspace, key).pages[0].not_compared is None
+        [patch] = patches(workspace, key)
+        assert holds(patch, spot)
+
+
 def test_a_page_of_the_blank_s_size_is_judged_by_the_blank_and_the_rest_by_the_class(
     tmp_path: Path,
 ) -> None:
@@ -611,6 +652,75 @@ def test_pages_whose_background_shows_none_of_the_blank_s_print_are_not_compared
         assert (page.not_compared, page.patches) == ("other rendering", [])
     assert unclaimed_flags(workspace, students) == []
     assert all(stored(lined_up, key).pages[0].not_compared is None for key in same)
+
+
+# --- a part with no response, on pages not checked ------------------------------------
+
+
+def test_a_part_with_no_response_is_flagged_once_where_a_page_was_not_checked(
+    tmp_path: Path,
+) -> None:
+    # Two scans: nothing says what was printed on their pages.
+    pages = {"s1": [photo(), photo()], "s2": [photo(), photo()]}
+    maps = {
+        "s1": mapped(("Q1", SPOTS[0]), unanswered=["Q2", "Q3"], pages=2),
+        "s2": mapped(("Q1", SPOTS[0]), ("Q2", SPOTS[1]), pages=2),
+    }
+    workspace, students = make_class(tmp_path, pages, maps, blank=[slide(), slide()])
+
+    check_class(workspace, students)
+
+    [flag] = unclaimed_flags(workspace, students)  # none on s2: every part has one
+    assert flag == Flag(
+        code=FlagCode.UNANSWERED_UNCHECKED,
+        part_id=None,
+        student_key="s1",
+        detail="No response was found for Q2, Q3. Code could not check pages 1, 2 for"
+        " work the mapper missed. Look for it in the student's PDF.",
+    )
+    assert flag.severity == "medium"
+
+
+def test_a_part_with_no_response_is_flagged_where_the_pdf_has_fewer_pages(
+    tmp_path: Path,
+) -> None:
+    short = mapped(("Q1", SPOTS[0]), unanswered=["Q2"])
+    pages = {"s1": [slide()], "s2": [slide(), slide()], "s3": [slide()]}
+    maps = {"s1": short, "s2": mapped(unanswered=["Q2"], pages=2), "s3": EMPTY}
+    workspace, students = make_class(tmp_path, pages, maps, blank=[slide(), slide()])
+
+    check_class(workspace, students)
+
+    # Every page is the blank's own and was checked: a part left empty is empty.
+    [flag] = unclaimed_flags(workspace, students)
+    assert (flag.code, flag.student_key) == (FlagCode.UNANSWERED_UNCHECKED, "s1")
+    assert flag.detail == (
+        "No response was found for Q2. The PDF has fewer pages (1) than the blank (2)."
+        " Look for it in the student's PDF."
+    )
+
+
+def test_comments_and_drawings_no_image_shows_are_flagged_with_their_pages(
+    tmp_path: Path,
+) -> None:
+    full = {"s1": [slide(), slide(), slide()], "s2": [slide()]}
+    workspace, [first, second] = make_class(tmp_path, full, blank=[slide()])
+    pages = [
+        p.model_copy(update={"left_out": n})
+        for p, n in zip(first.pages, (2, 0, 1), strict=True)
+    ]
+    first = first.model_copy(update={"pages": pages})
+
+    [flag] = unclaimed_flags(workspace, [first, second])
+
+    assert flag == Flag(
+        code=FlagCode.NOT_DRAWN,
+        part_id=None,
+        student_key="s1",
+        detail="Comments or drawings in the PDF that no page image shows, so no model"
+        " saw them: 2 on page 1, 1 on page 3. Open the PDF to read them.",
+    )
+    assert flag.severity == "medium"
 
 
 # --- covered and left over -----------------------------------------------------------

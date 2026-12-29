@@ -350,6 +350,7 @@ def _write(workspace: Workspace, key: str, submission: _Submission) -> IngestRec
                 height_px=rendered.image.height,
                 slide_number=sidebar.slide_number if sidebar else None,
                 native_ppi=rendered.native_ppi,
+                left_out=rendered.left_out,
             )
         )
     record = IngestRecord(

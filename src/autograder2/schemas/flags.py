@@ -17,6 +17,8 @@ class FlagCode(StrEnum):
     ADDRESSED_TO_GRADER = "addressed_to_grader"
     INCOMPLETE = "incomplete"
     UNCLAIMED_WORK = "unclaimed_work"
+    UNANSWERED_UNCHECKED = "unanswered_unchecked"
+    NOT_DRAWN = "not_drawn"
     WEAK_ATTRIBUTION = "weak_attribution"
     HARD_TO_READ = "hard_to_read"
     LOW_RESOLUTION = "low_resolution"
@@ -37,6 +39,8 @@ SEVERITY: Final[Mapping[FlagCode, Severity]] = {
     FlagCode.ADDRESSED_TO_GRADER: "high",
     FlagCode.INCOMPLETE: "high",
     FlagCode.UNCLAIMED_WORK: "medium",
+    FlagCode.UNANSWERED_UNCHECKED: "medium",
+    FlagCode.NOT_DRAWN: "medium",
     FlagCode.WEAK_ATTRIBUTION: "medium",
     FlagCode.HARD_TO_READ: "medium",
     FlagCode.LOW_RESOLUTION: "medium",

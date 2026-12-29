@@ -23,6 +23,7 @@ from autograder2.schemas.submission import IngestRecord
 from autograder2.workspace import Workspace, read_model
 from tests.fixture_truth import SUBMISSIONS, truth_of
 from tests.real_data import submission_folders
+from tests.unit.test_render import annotated
 
 OTHER = next(p for p in SUBMISSIONS if truth_of(p).source_kind == "other")
 SLIDE_EXPORTS = [p for p in SUBMISSIONS if truth_of(p).source_kind == "slide_export"]
@@ -329,6 +330,17 @@ def test_the_same_submission_with_a_bad_record_keeps_later_work(
     assert ingest(source, workspace).students == [first]
     assert read_model(path, IngestRecord) == first
     assert grade.exists()
+
+
+def test_a_comment_no_image_shows_is_counted_on_its_page(tmp_path: Path) -> None:
+    source = tmp_path / "in"
+    source.mkdir()
+    note = annotated("/Subtype/Text/Contents(the answer is 42)")
+    (source / "Homework - Ann Lee.pdf").write_bytes(note)
+
+    [student] = ingest(source, Workspace(tmp_path / "ws")).students
+
+    assert [p.left_out for p in student.pages] == [1]
 
 
 def test_a_pdf_with_a_page_of_zero_size_fails_that_student_alone(

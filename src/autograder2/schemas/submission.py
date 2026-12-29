@@ -6,7 +6,14 @@ the map, the facts found about each page, and the provenance.
 
 from typing import Annotated, Literal
 
-from pydantic import BeforeValidator, ConfigDict, Field, PositiveFloat, PositiveInt
+from pydantic import (
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    NonNegativeInt,
+    PositiveFloat,
+    PositiveInt,
+)
 
 from autograder2.schemas.common import Box, PartId, Provenance, Schema, StudentKey
 
@@ -18,6 +25,9 @@ class IngestPage(Schema):
     height_px: PositiveInt
     slide_number: PositiveInt | None
     native_ppi: PositiveFloat | None
+    # Annotations of the PDF page that its image does not show: a comment's text, or
+    # a drawing with no picture of itself. None counted in a record stored before.
+    left_out: NonNegativeInt = 0
 
 
 # A record stored before the kind was renamed calls a slide export "classkick".

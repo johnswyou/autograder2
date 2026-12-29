@@ -47,6 +47,14 @@ MAX_ENLARGEMENT = 2.0  # past native resolution
 # marks in the fixture's three short lines, and at least 32 objects in every mapped
 # region of the instructor's pen-annotated solutions.
 VECTOR_MARKS = 16
+# The annotations a PDF reader draws from their numbers when they bring no appearance
+# stream (/AP), and pdfium does not. Of the others it draws those a student makes.
+DRAWN_BY_READERS = (
+    pdfium_c.FPDF_ANNOT_LINE,
+    pdfium_c.FPDF_ANNOT_POLYLINE,
+    pdfium_c.FPDF_ANNOT_POLYGON,
+    pdfium_c.FPDF_ANNOT_STAMP,
+)
 
 
 @dataclass(frozen=True)
@@ -75,6 +83,7 @@ class Page:
     native_ppi: float | None
     sidebar: Sidebar | None  # on a slide export's page only
     text: list[TextSpan]  # an `other` page's text layer; empty on a slide export's page
+    left_out: int = 0  # annotations that `image` does not show; see `_left_out`
 
 
 @dataclass(frozen=True)
@@ -164,7 +173,28 @@ def render_page(page: pdfium.PdfPage, kind: SourceKind) -> Page:
         ys = sorted(min(max(y / image.height, 0.0), 1.0) for y in (ay, by))
         if text:
             spans.append(TextSpan(text, [xs[0], ys[0], xs[1], ys[1]]))
-    return Page(image, scale * 72, _native_ppi(_images(page)), None, spans)
+    ppi = _native_ppi(_images(page))
+    return Page(image, scale * 72, ppi, None, spans, _left_out(page))
+
+
+def _left_out(page: pdfium.PdfPage) -> int:
+    """How many annotations of the page pdfium does not draw: a comment that holds
+    text, of which it draws the icon alone, and a line, polygon or stamp that brings
+    no picture of itself. One its author hid is not counted: no reader shows it."""
+    # shortcut: a comment on the blank itself is counted on the page of every student
+    # who annotated the blank; subtract the blank's own if a class turns up.
+    found = 0
+    for index in range(pdfium_c.FPDFPage_GetAnnotCount(page)):
+        mark = pdfium_c.FPDFPage_GetAnnot(page, index)
+        kind = pdfium_c.FPDFAnnot_GetSubtype(mark)
+        if kind == pdfium_c.FPDF_ANNOT_TEXT:
+            # Its length in bytes, the two of the closing null among them.
+            size = pdfium_c.FPDFAnnot_GetStringValue(mark, b"Contents", None, 0)
+            found += size > 2
+        elif kind in DRAWN_BY_READERS:
+            found += not pdfium_c.FPDFAnnot_HasKey(mark, b"AP")
+        pdfium_c.FPDFPage_CloseAnnot(mark)
+    return found
 
 
 def render_region(

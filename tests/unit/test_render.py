@@ -206,6 +206,52 @@ def test_an_answer_typed_into_a_form_field_shows_in_page_and_region(
     assert darkest(crop(bare.image, field)[0]) > 200
 
 
+def annotated(*annotations: str) -> bytes:
+    """A one-page PDF with the given annotation dictionaries, and one appearance
+    stream, object 9, that an annotation can name."""
+    marks = "".join(f"<</Type/Annot/Rect[95 595 305 665]/F 4{a}>>" for a in annotations)
+    drawn = "0 0 1 RG 4 w 5 5 m 100 60 l 200 5 l S"
+    return (
+        "%PDF-1.7\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+        "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+        "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]"
+        f"/Annots[{marks}]>>endobj\n"
+        "9 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 210 70]"
+        f"/Length {len(drawn)}>>stream\n{drawn}\nendstream endobj\n"
+        "trailer<</Root 1 0 R>>\n%%EOF"
+    ).encode()
+
+
+@pytest.mark.parametrize(
+    ("annotations", "left_out"),
+    [
+        (["/Subtype/Text/Contents(the answer is 42)"], 1),
+        (["/Subtype/Text"], 0),  # a note with nothing in it
+        (["/Subtype/Line/L[100 600 300 650]/C[1 0 0]"], 1),
+        (["/Subtype/Polygon/Vertices[100 600 200 650 300 600]/C[1 0 0]"], 1),
+        (["/Subtype/PolyLine/Vertices[100 600 200 650 300 600]/C[1 0 0]"], 1),
+        (["/Subtype/Stamp/Name/Approved"], 1),
+        (["/Subtype/Line/L[100 600 300 650]/AP<</N 9 0 R>>"], 0),
+        (["/Subtype/Stamp/AP<</N 9 0 R>>"], 0),
+        (["/Subtype/Ink/InkList[[100 600 200 650 300 600]]/C[0 0 1]"], 0),
+        (["/Subtype/FreeText/Contents(42)/DA(/Helv 18 Tf 0 g)"], 0),
+        (["/Subtype/Text/Contents(a)", "/Subtype/Stamp/Name/Draft"], 2),
+        ([], 0),
+    ],
+)
+def test_the_annotations_an_image_does_not_show_are_counted(
+    annotations: list[str], left_out: int
+) -> None:
+    with open_pdf(annotated(*annotations)) as pdf:
+        rendered = render_page(pdf[0], "other")
+
+    assert rendered.left_out == left_out
+    # A mark counted is one pdfium draws nothing of; a note's icon is drawn.
+    if len(annotations) == 1 and "/Subtype/Text" not in annotations[0]:
+        bare = rendered.image.getextrema() == ((255, 255),) * 3
+        assert bare == bool(left_out)
+
+
 def test_a_pdf_whose_form_environment_fails_is_closed_before_the_raise(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
