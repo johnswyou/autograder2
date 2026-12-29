@@ -23,6 +23,8 @@ from autograder2.llm.ledger import Ledger, Usage
 from autograder2.llm.models import API_URL, ModelInfo, authorization
 from autograder2.schemas.strict import strict_problems
 
+# The least token limit of the second call after an answer cut off at its own limit.
+ROOM = 32000
 MAX_ATTEMPTS = 6
 BACKOFF_SECONDS = 1.0
 # The longest `Retry-After` taken as asked, in seconds: OpenRouter's rate limits are
@@ -277,23 +279,33 @@ class Gateway:
             try:
                 value = response_model.model_validate_json(output)
             except ValidationError as error:
-                invalid = [{"role": "assistant", "content": output}] if output else []
-                body["messages"] = [
-                    *body["messages"],
-                    *invalid,
-                    {"role": "user", "content": str(error)},
-                ]
+                if _cut(response) and "max_tokens" in body:
+                    # A piece of an answer is nothing to repair, and the same limit
+                    # would cut the next one too.
+                    body["max_tokens"] = max(ROOM, 2 * body["max_tokens"])
+                else:
+                    invalid = (
+                        [{"role": "assistant", "content": output}] if output else []
+                    )
+                    body["messages"] = [
+                        *body["messages"],
+                        *invalid,
+                        {"role": "user", "content": str(error)},
+                    ]
                 response = await self._post(role, model, body)
                 try:
                     value = response_model.model_validate_json(_content(response))
                 except ValidationError as again:
-                    cut = _first_choice(response).get("finish_reason") == "length"
                     # `from None`: Pydantic's own text quotes the output, which comes
                     # from student work.
                     raise ResponseValidationError(
                         f"{model.slug} returned an invalid {name} twice"
                         f" ({_locations(again, schema)})"
-                        + (", the response cut off at the token limit" if cut else "")
+                        + (
+                            ", the response cut off at the token limit"
+                            if _cut(response)
+                            else ""
+                        )
                     ) from None
             self._cache.put(key, json.dumps(response))
             return Result(value, response["model"], _usage(response, model), False)
@@ -555,6 +567,11 @@ def _data_url(image: bytes) -> str:
 def _first_choice(response: dict[str, Any]) -> dict[str, Any]:
     choices: list[dict[str, Any]] = response.get("choices") or [{}]
     return choices[0]
+
+
+def _cut(response: dict[str, Any]) -> bool:
+    """Whether the response was cut off at the token limit."""
+    return _first_choice(response).get("finish_reason") == "length"
 
 
 def _content(response: dict[str, Any]) -> str:

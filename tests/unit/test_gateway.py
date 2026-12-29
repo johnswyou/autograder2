@@ -421,6 +421,43 @@ def test_a_response_cut_off_at_the_token_limit_says_so(
     assert said == (finish_reason == "length")
 
 
+def cut_off() -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "model": MODEL.slug,
+            "choices": [
+                {"message": {"content": '{"letter"'}, "finish_reason": "length"}
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 2, "cost": 0.0001},
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("limit", "raised"), [(8000, 32000), (32000, 64000)], ids=["8000", "32000"]
+)
+def test_a_response_cut_off_is_asked_for_again_with_more_room_and_kept(
+    tmp_path: Path, limit: int, raised: int
+) -> None:
+    db = tmp_path / "cache.sqlite"
+    server = Server(cut_off(), '{"letter": "B"}')
+    supported = MODEL.supported_parameters | {"max_tokens"}
+    limited = MODEL.model_copy(update={"supported_parameters": supported})
+    question = ask(model=limited, params={"max_tokens": limit})
+
+    result = run(db, server, question)
+
+    assert result.value == Answer(letter="B")
+    first, second = server.requests
+    assert (first["max_tokens"], second["max_tokens"]) == (limit, raised)
+    # The same question: a piece of an answer is nothing to repair.
+    assert second["messages"] == first["messages"]
+    assert totals(db)["reader"].cost == Decimal("0.0002")  # both calls were paid for
+    # Kept under the question as it was asked: nothing is paid for on the next run.
+    assert run(db, server, question).from_cache and len(server.requests) == 2
+
+
 def sleeps_into(sleeps: list[float]) -> Callable[[float], Awaitable[None]]:
     async def sleep(seconds: float) -> None:
         sleeps.append(seconds)
