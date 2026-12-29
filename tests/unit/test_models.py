@@ -150,6 +150,69 @@ def test_only_endpoints_that_retain_nothing_are_pinned() -> None:
     assert resolve("~vendor/vision-latest").providers == {"zero"}
 
 
+def family(*members: tuple[str, int, dict[str, Any]]) -> Catalog:
+    """`~v/m-pro-latest`, which names the first of `members` (slug, created, and any
+    other fields), each with an endpoint that retains nothing unless named "kept"."""
+    entries = [model("~v/m-pro-latest", alias_of=members[0][0])]
+    entries += [model(slug) | {"created": at} | more for slug, at, more in members]
+    return Catalog(
+        {e["id"]: e for e in entries},
+        [endpoint(slug, "zero") for slug, _, more in members if "kept" not in more],
+    )
+
+
+KEPT: dict[str, Any] = {"kept": True}
+TEXT_ONLY = {"architecture": {"input_modalities": ["text"]}}
+
+
+@pytest.mark.parametrize(
+    ("members", "strict", "slug"),
+    [
+        ([("v/m-3-pro", 3, KEPT), ("v/m-2.1-pro", 2, {})], True, "v/m-2.1-pro"),
+        (
+            [("v/m-3-pro", 3, KEPT), ("v/m-1-pro", 1, {}), ("v/m-2-pro", 2, {})],
+            True,
+            "v/m-2-pro",
+        ),
+        ([("v/m-3-pro", 3, {}), ("v/m-2-pro", 2, {})], True, "v/m-3-pro"),
+        ([("v/m-3-pro", 3, KEPT), ("v/m-2-pro", 2, {})], False, "v/m-3-pro"),
+        ([("v/m-3-pro", 3, KEPT), ("v/m-2-mini", 2, {})], True, "v/m-3-pro"),
+        ([("v/m-3-pro", 3, KEPT), ("v/m-2-pro:batch", 2, {})], True, "v/m-3-pro"),
+        ([("v/m-3-pro", 3, KEPT), ("v/m-2-pro", 2, TEXT_ONLY)], True, "v/m-3-pro"),
+        ([("v/m-3-pro", 3, KEPT), ("v/m-2-pro", 2, KEPT)], True, "v/m-3-pro"),
+    ],
+    ids=[
+        "the one before it",
+        "the newest that passes",
+        "the latest passes",
+        "privacy relaxed",
+        "another family",
+        "a batch variant",
+        "one that takes no image",
+        "none passes",
+    ],
+)
+def test_an_alias_is_the_newest_of_its_family_that_retains_nothing(
+    members: list[tuple[str, int, dict[str, Any]]], strict: bool, slug: str
+) -> None:
+    found = family(*members).resolve("~v/m-pro-latest", strict_privacy=strict)
+
+    assert found.slug == slug
+
+
+def test_a_concrete_slug_is_never_replaced_by_another_of_its_family() -> None:
+    catalog = family(("v/m-3-pro", 3, KEPT), ("v/m-2-pro", 2, {}))
+
+    assert catalog.resolve("v/m-3-pro", strict_privacy=True).slug == "v/m-3-pro"
+    assert check(catalog, {"solver": "v/m-3-pro"}, strict_privacy=True) == {
+        "solver": [
+            "solver: v/m-3-pro has no endpoint that retains nothing (zero data"
+            " retention without Safety Retention) and accepts a JSON schema, and"
+            " strict_privacy is on"
+        ]
+    }
+
+
 @pytest.mark.parametrize("slug", ["vendor/null-1", "vendor/unflagged-1"])
 def test_a_null_or_missing_retention_flag_counts_as_retaining(slug: str) -> None:
     assert resolve(slug).providers == frozenset()

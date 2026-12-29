@@ -1,6 +1,7 @@
 """Model metadata from OpenRouter's models API, and the checks a role's model must
 pass."""
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -56,12 +57,24 @@ class Catalog:
 
     def resolve(self, name: str, *, strict_privacy: bool) -> ModelInfo:
         """The concrete model behind `name`, a slug or a `~author/family-latest`
-        alias. With `strict_privacy`, `providers` is filled."""
+        alias. With `strict_privacy`, `providers` is filled, and an alias whose
+        latest model has none is the newest of that family that every role can use."""
         entry = self.models.get(name)
-        if entry is not None and (target := entry.get("alias_target")):
-            entry = self.models.get(target["slug"])
+        aliased = entry is not None and entry.get("alias_target")
+        if aliased:
+            entry = self.models.get(aliased["slug"])
         if entry is None or entry["id"].startswith("~"):
             raise ModelError(f"OpenRouter lists no concrete model for {name}")
+        found = self._info(entry, strict_privacy)
+        if not (aliased and strict_privacy) or found.providers:
+            return found
+        family = _family(found.slug)
+        kin = [e for e in self.models.values() if _family(e["id"]) == family]
+        kin.sort(key=lambda e: e.get("created", 0), reverse=True)
+        older = (self._info(e, strict_privacy) for e in kin)
+        return next((m for m in older if m.providers and m.accepts_images), found)
+
+    def _info(self, entry: Mapping[str, Any], strict_privacy: bool) -> ModelInfo:
         slug: str = entry["id"]
         return ModelInfo(
             slug=slug,
@@ -86,6 +99,12 @@ class Catalog:
             if "structured_outputs" in endpoint.get("supported_parameters", ())
             and not any(_matches(tag, other) for other in retaining)
         )
+
+
+def _family(slug: str) -> str:
+    """`slug` without its version: `openai/gpt-6.1-sol` and `openai/gpt-6-sol` are
+    one family, and `openai/gpt-6-sol-pro` another."""
+    return re.sub(r"\d+(\.\d+)*", "", slug)
 
 
 def _split(
