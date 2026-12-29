@@ -628,8 +628,10 @@ def test_the_key_s_answer_the_check_cannot_read_is_named_and_changes_no_state(
     tmp_path: Path,
 ) -> None:
     parts = [
-        p.model_copy(update={"answer": p.answer.model_copy(update={"unit": "blargs"})})
-        if p.id == "Q4.b"
+        p.model_copy(
+            update={"answer": p.answer.model_copy(update={"expression": "x!"})}
+        )
+        if p.id == "Q5.a"
         else p
         for p in KEY.parts
     ]
@@ -639,11 +641,12 @@ def test_the_key_s_answer_the_check_cannot_read_is_named_and_changes_no_state(
 
     assert {p.state for p in tested.parts} == {"verified"}
     unread = AnswerCheck(
-        verdict="cannot tell", reason="A unit is not one the check can read."
+        verdict="cannot tell",
+        reason="The key's expression is not one the check can read.",
     )
-    assert found["Q4.b"].key_check == unread
+    assert found["Q5.a"].key_check == unread
     # A part with a value or an expression the check reads as matching itself.
-    for id in ("Q5.a", "Q5.b"):
+    for id in ("Q4.b", "Q5.b"):
         check = found[id].key_check
         assert check is not None and check.verdict == "matches"
     assert found["Q4.a"].key_check is None and found["Q1"].key_check is None
@@ -651,10 +654,11 @@ def test_the_key_s_answer_the_check_cannot_read_is_named_and_changes_no_state(
         verification(found, tested, "maker/vision-2", True), tested
     )
     line = (
-        "The answer check of the key's own answer: cannot tell. A unit is not one the"
-        " check can read. So the check will never decide this part for a student."
+        "The answer check of the key's own answer: cannot tell. The key's expression is"
+        " not one the check can read. So the check will never decide this part for a"
+        " student."
     )
-    assert report.count(line) == 1 and line in report.split("## Q4.b:")[1]
+    assert report.count(line) == 1 and line in report.split("## Q5.a:")[1]
     assert summary(list(found.values()))[1] == (
         "Key answers the answer check does not read as matching: 1."
     )
