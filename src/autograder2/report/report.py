@@ -88,7 +88,8 @@ LOWERED = "This point was marked again for consistency across the class. What it
 # scores_detail.csv; the student's line in its place, before the note, with the
 # criterion's own points only when no constraint scales them (the part's line gives
 # the award); what a part still withheld lacks, for the instructor's files only;
-# and why a correction made before its part was edited is not applied.
+# and why a correction made before its part was edited, or on another PDF of the
+# student, is not applied.
 CORRECTED = "Corrected by the instructor."
 MARKED = "Marked by your instructor."
 MARKED_POINTS = "Marked by your instructor: {points} / {full}."
@@ -97,6 +98,11 @@ STALE = (
     "The key's part of each criterion below was edited after its correction was"
     " recorded, so the correction is not applied. Record it again with `autograder2"
     " override` if it still holds."
+)
+EARLIER_PDF = (
+    "The student's pages have changed since each correction below was recorded, so"
+    " the correction is not applied. Record it again with `autograder2 override` if"
+    " it still holds."
 )
 # The instructor's reviews, in fixed words: why one is listed as out of date, and
 # what the review list's last section holds.
@@ -207,14 +213,15 @@ type Place = tuple[str | None, str | None]
 @dataclass(frozen=True)
 class Derived:
     """What the report files are made from: each student's stored files and the
-    score of each part; every flag raised; the corrections not applied; the review
+    score of each part; every flag raised; the corrections not applied, each with
+    why, in fixed words; the review
     that would close each flagged entry as it stands, by place; the places a stored
     review closes; and the stored reviews of a flagged entry that no longer hold,
     and of a student not in the class."""
 
     scored: list[tuple[Stored, list[Score]]]
     raised: list[Flag]
-    stale: list[Override]
+    stale: list[tuple[str, Override]]
     current: dict[Place, Review]
     reviewed: set[Place]
     outdated: list[Review]
@@ -232,6 +239,40 @@ class Derived:
         return [f for f in self.raised if (f.student_key, f.part_id) in self.reviewed]
 
 
+def pages_hash(workspace: Workspace, student: IngestRecord) -> str:
+    """The digest of `student`'s page images. A PDF saved again with the same pages
+    keeps it."""
+    pages = [
+        _bytes(workspace.student_page(student.student_key, p.number))
+        for p in student.pages
+    ]
+    return hashlib.sha256(" ".join(map(str, pages)).encode()).hexdigest()[:12]
+
+
+def unapplied(
+    workspace: Workspace,
+    key: Key,
+    students: Sequence[IngestRecord],
+    corrections: Sequence[Override],
+) -> list[tuple[str, Override]]:
+    """Which of the `corrections` do not hold for `students`, each with why."""
+    hashes = {c.id: part_hash(p, key.policies) for p in key.parts for c in p.criteria}
+    corrected = {o.student for o in corrections if o.pages_hash}
+    pages = {
+        s.student_key: pages_hash(workspace, s) if s.student_key in corrected else None
+        for s in students
+    }
+
+    def why(o: Override) -> str | None:
+        if o.student not in pages:
+            return GONE
+        if o.part_hash != hashes[o.criterion]:
+            return STALE
+        return EARLIER_PDF if o.pages_hash not in (None, pages[o.student]) else None
+
+    return [(reason, o) for o in corrections if (reason := why(o))]
+
+
 def derive(workspace: Workspace, key: Key, students: Sequence[IngestRecord]) -> Derived:
     """What is stored for `students`, scored and flagged. The corrections in
     `overrides.yaml` are applied, or listed as stale; a review in `reviews.yaml`
@@ -242,20 +283,12 @@ def derive(workspace: Workspace, key: Key, students: Sequence[IngestRecord]) -> 
     keys = {s.student_key for s in students}
     corrections = load_overrides(workspace.overrides_yaml, key)
     reviews = load_reviews(workspace.reviews_yaml, key)
-    hashes = {c.id: part_hash(p, key.policies) for p in key.parts for c in p.criteria}
-    stale = [
-        o
-        for o in corrections
-        if o.student not in keys or o.part_hash != hashes[o.criterion]
-    ]
+    stale = unapplied(workspace, key, students, corrections)
+    applied = [o for o in corrections if all(o is not x for _, x in stale)]
     stored = [
         replace(
             load(workspace, key, s),
-            overrides={
-                o.criterion: o
-                for o in corrections
-                if o.student == s.student_key and o not in stale
-            },
+            overrides={o.criterion: o for o in applied if o.student == s.student_key},
         )
         for s in students
     ]
@@ -312,7 +345,13 @@ def _shown(
             stored.second_grades.get(part.id),
             base,
             s.withheld,
-            *(s.overrides[c] for c in sorted(s.overrides)),
+            # Without the digest of the pages, which the crops above stand for.
+            *(
+                hashlib.sha256(
+                    s.overrides[c].model_dump_json(exclude={"pages_hash"}).encode()
+                ).hexdigest()[:12]
+                for c in sorted(s.overrides)
+            ),
         ]
     elif who is not None and part_id is None:  # a whole submission
         [student] = [st.student for st, _ in scored if st.student.student_key == who]
@@ -1016,7 +1055,7 @@ def _run_report(
         lines += [f"- {code_span(file)}: {NOT_INGESTED}" for file in not_ingested]
     lines += _left_out(ingested)
     keys = {s.student.student_key for s, _ in scored}
-    lines += [*_stale(found.stale, keys), *_outdated(found.outdated, keys)]
+    lines += [*_stale(found.stale), *_outdated(found.outdated, keys)]
     counts = Counter(f.code for f in raised)
     lines += ["", "## Flags", ""]
     if counts:
@@ -1121,12 +1160,18 @@ def review_line(workspace: Workspace, raised: Sequence[Flag]) -> str:
     return f"Entries in the review list, {path}: {entries}."
 
 
+def unapplied_line(workspace: Workspace, count: int) -> str:
+    """The terminal's line on the corrections not applied, `count` of them."""
+    path = workspace.review_md.relative_to(workspace.root).as_posix()
+    return f"Corrections not applied: {count}. {path} says why."
+
+
 def review(
     workspace: Workspace,
     key: Key,
     scored: Sequence[tuple[Stored, list[Score]]],
     raised: Sequence[Flag],
-    stale: Sequence[Override] = (),
+    stale: Sequence[tuple[str, Override]] = (),
     closed: Sequence[Flag] = (),
     outdated: Sequence[Review] = (),
 ) -> str:
@@ -1142,7 +1187,7 @@ def review(
     lines = ["# Review list", ""]
     keys = {s.student.student_key for s, _ in scored}
     after = [
-        *_stale(stale, keys),
+        *_stale(stale),
         *_outdated(outdated, keys),
         *_closed(key, scored, closed),
     ]
@@ -1428,10 +1473,10 @@ def _corrections(s: Score, base: GradeRecord | None) -> list[str]:
     ]
 
 
-def _stale(stale: Sequence[Override], keys: Collection[str]) -> list[str]:
+def _stale(stale: Sequence[tuple[str, Override]]) -> list[str]:
     """The section of the corrections not applied, with a blank line before it, or
-    nothing when there are none: those made before their part was edited, then
-    those of a student not among `keys`, the class's."""
+    nothing when there are none: those made before their part was edited, those
+    made on another PDF, then those of a student not in the class."""
     return _section(
         "## Corrections not applied",
         [
@@ -1439,10 +1484,8 @@ def _stale(stale: Sequence[Override], keys: Collection[str]) -> list[str]:
                 why,
                 [f"- `{o.student}`, {o.criterion}: {number(o.points)}." for o in found],
             )
-            for why, found in (
-                (STALE, [o for o in stale if o.student in keys]),
-                (GONE, [o for o in stale if o.student not in keys]),
-            )
+            for why in (STALE, EARLIER_PDF, GONE)
+            for found in [[o for reason, o in stale if reason == why]]
         ],
     )
 

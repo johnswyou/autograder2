@@ -132,8 +132,11 @@ from autograder2.report.report import (
     NOTHING_TO_REVIEW,
     Entry,
     Score,
+    pages_hash,
     review_entries,
     review_line,
+    unapplied,
+    unapplied_line,
     write_report,
 )
 from autograder2.schemas.flags import Flag
@@ -1119,6 +1122,14 @@ def _run(
     return failed
 
 
+def _say_unapplied(ws: Workspace, key: Key, students: Sequence[IngestRecord]) -> None:
+    """Say how many corrections are not applied, when any is: their scores went back
+    to the tool's, with no flag."""
+    stored = load_overrides(ws.overrides_yaml, key)
+    if left := unapplied(ws, key, students, stored):
+        typer.echo(unapplied_line(ws, len(left)))
+
+
 def _corrections(ws: Workspace, key: Key) -> None:
     """Exit with one line naming the entry unless overrides.yaml and reviews.yaml
     load against the key."""
@@ -1135,6 +1146,7 @@ def _report(ws: Workspace, key: Key, summary: IngestSummary) -> list[Flag]:
     raised = _rebuilt(ws, key, summary)
     typer.echo(f"Wrote {ws.root / 'out'}")
     typer.echo(review_line(ws, raised))
+    _say_unapplied(ws, key, summary.students)
     return raised
 
 
@@ -1429,10 +1441,12 @@ def review(
         if not listing:  # out/ current, even after a session killed before it
             _rebuilt(ws, key, summary)
         typer.echo(NOTHING_TO_REVIEW)
+        _say_unapplied(ws, key, summary.students)
         return
     if listing:
         for entry in found:
             typer.echo(entry.line)
+        _say_unapplied(ws, key, summary.students)
         return
     done = Counter[str]()
     try:
@@ -1476,7 +1490,10 @@ def _take(ws: Workspace, key: Key, summary: IngestSummary, entry: Entry) -> str:
     while (action := _answer(asked.capitalize()).lower()) not in offered:
         typer.echo(f"Type {asked}.")
     if action == "correct" and entry.score:
-        if _correct(ws, key, entry.score, entry.review.student or ""):
+        [student] = [
+            s for s in summary.students if s.student_key == entry.review.student
+        ]
+        if _correct(ws, key, entry.score, student):
             place = (entry.review.student, entry.review.part)
             [entry] = [  # as it stands with the corrections
                 e
@@ -1490,7 +1507,7 @@ def _take(ws: Workspace, key: Key, summary: IngestSummary, entry: Entry) -> str:
     return action
 
 
-def _correct(ws: Workspace, key: Key, score: Score, student: str) -> bool:
+def _correct(ws: Workspace, key: Key, score: Score, student: IngestRecord) -> bool:
     """Ask the points of each criterion of `score`'s part, return keeping the award
     shown, and a note; record those typed as `autograder2 override` does, the note on
     the first, in one write. Whether any was typed. A part withheld shows no award
@@ -1517,7 +1534,7 @@ def _correct(ws: Workspace, key: Key, score: Score, student: str) -> bool:
         return False
     note = _answer("A note for the student, or return for none")
     new = [
-        _correction(key, score.part, student, criterion, value, "" if n else note)
+        _correction(ws, key, score.part, student, criterion, value, "" if n else note)
         for n, (criterion, value) in enumerate(typed.items())
     ]
     record_overrides(ws.overrides_yaml, key, new)
@@ -1539,15 +1556,22 @@ def _award(text: str, full: Decimal) -> Decimal | None:
 
 
 def _correction(
-    key: Key, part: KeyPart, student: str, criterion: str, points: Decimal, note: str
+    ws: Workspace,
+    key: Key,
+    part: KeyPart,
+    student: IngestRecord,
+    criterion: str,
+    points: Decimal,
+    note: str,
 ) -> Override:
-    """The correction `autograder2 override` records: under the part's hash now, and
-    an empty note none."""
+    """The correction `autograder2 override` records: under the part's hash and the
+    student's pages now, and an empty note none."""
     return Override(
-        student=student,
+        student=student.student_key,
         criterion=criterion,
         points=points,
         part_hash=part_hash(part, key.policies),
+        pages_hash=pages_hash(ws, student),
         note=note or None,
     )
 
@@ -1591,7 +1615,8 @@ def override(
         _report(ws, key, summary)
         return
     _corrections(ws, key)
-    if student not in [s.student_key for s in summary.students]:
+    found = next((s for s in summary.students if s.student_key == student), None)
+    if found is None:
         _fail(
             "No student of the latest ingest has that student key. Each key is the"
             f" name of a student's folder in {ws.students_dir}."
@@ -1599,13 +1624,13 @@ def override(
     parts = {c.id: (p, c) for p in key.parts for c in p.criteria}
     if criterion not in parts:
         _fail("The key has no criterion with that id.")
-    part, found = parts[criterion]
-    if (value := _award(points or "", found.points)) is None:
+    part, asked = parts[criterion]
+    if (value := _award(points or "", asked.points)) is None:
         _fail(
-            f"POINTS is a number from 0 to {number(found.points)}, the full"
+            f"POINTS is a number from 0 to {number(asked.points)}, the full"
             f" points of {criterion}."
         )
-    new = _correction(key, part, student, criterion, value, note or "")
+    new = _correction(ws, key, part, found, criterion, value, note or "")
     try:
         record_override(ws.overrides_yaml, key, student, criterion, new)
     except OverrideError as error:

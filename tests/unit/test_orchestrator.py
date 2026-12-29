@@ -2126,6 +2126,38 @@ def section(path: Path, heading: str) -> list[str]:
     return [line for line in lines[at:end] if line]
 
 
+def test_a_correction_made_on_an_earlier_pdf_is_not_applied_and_the_terminal_says_so(
+    router: OpenRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graded_once(router, monkeypatch)
+    router.reads = True
+    first, second = students()[:2]
+    full = awarded("Q4.a.c1")[NAMES[0]]
+    for student in (first, second):
+        assert override(student, "Q4.a.c1", "0").exit_code == 0
+    again, saved = (Path("subs", f"HW 1 - {name}.pdf") for name in NAMES[:2])
+    resubmitted = canvas.Canvas(str(again))
+    resubmitted.drawString(100, 650, "x = 1, because 2x = 2")
+    resubmitted.save()
+    saved.write_bytes(saved.read_bytes() + b"\n% saved again")  # the same pages
+
+    graded = grade()
+
+    assert graded.exit_code == 0, graded.output
+    not_applied = "Corrections not applied: 1. out/review.md says why."
+    assert not_applied in graded.stdout.splitlines()
+    assert awarded("Q4.a.c1")[NAMES[0]] == full != "0"
+    assert awarded("Q4.a.c1")[NAMES[1]] == "0"
+    for command in (["report"], ["review"], ["review", "--list"]):
+        result = runner.invoke(app, [*command, "--workspace", "ws"])
+        assert not_applied in result.stdout.splitlines(), command
+
+    assert override(first, "Q4.a.c1", "0").exit_code == 0  # made on the new one
+
+    assert awarded("Q4.a.c1")[NAMES[0]] == "0"
+    assert "Corrections not applied" not in WS.review_md.read_text()
+
+
 def test_a_student_who_left_the_class_blocks_nothing_and_counts_again_on_return(
     router: OpenRouter, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

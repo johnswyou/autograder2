@@ -102,7 +102,10 @@ class SecondGrades(Schema):
 
 # One of the instructor's corrections: `student` gets `points` on `criterion`, in the
 # criterion's own points, while the key part of the criterion has `part_hash`, its
-# hash when the correction was recorded. `note` is the instructor's, for the student.
+# hash when the correction was recorded, and the student's pages have `pages_hash`
+# (`autograder2.report.report.pages_hash`), so that it is not applied to a PDF handed
+# in later; with none, whatever the pages. `note` is the instructor's, for the
+# student.
 class Override(Schema):
     # A hand-written entry may leave the note out.
     model_config = ConfigDict(
@@ -114,6 +117,7 @@ class Override(Schema):
     criterion: CriterionId
     points: Points
     part_hash: str
+    pages_hash: str | None = None
     note: str | None = None
 
 

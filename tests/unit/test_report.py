@@ -25,6 +25,7 @@ from typing import Any, Literal
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
+from PIL import Image
 from typer.testing import CliRunner, Result
 
 from autograder2 import cli
@@ -49,6 +50,7 @@ from autograder2.report.report import (
     CLOSED,
     CORRECTED,
     DETAIL,
+    EARLIER_PDF,
     NO_OPTION,
     NOT_INGESTED,
     NOTHING_TO_REVIEW,
@@ -63,9 +65,11 @@ from autograder2.report.report import (
     Entry,
     Stored,
     code_span,
+    derive,
     flags,
     load,
     one_line,
+    pages_hash,
     review,
     review_entries,
     review_line,
@@ -2618,6 +2622,50 @@ def corrections(workspace: Workspace, *entries: Override) -> None:
     text = io.StringIO()
     yaml_writer().dump([o.model_dump(exclude_none=True) for o in entries], text)
     workspace.overrides_yaml.write_text(text.getvalue())
+
+
+@pytest.mark.parametrize("pages", ["as they were", "changed", "not recorded"])
+def test_a_correction_holds_for_the_pages_it_was_made_on(
+    built: Built, tmp_path: Path, pages: str
+) -> None:
+    workspace = new_workspace(tmp_path)
+    student = copy_student(built, workspace, "typed-in-place")
+    made = correction(student, "Q4.b.c1", "0.5", note="You left out the unit.")
+    if pages != "not recorded":  # by hand, or before the digest was kept
+        made = made.model_copy(update={"pages_hash": pages_hash(workspace, student)})
+    corrections(workspace, made)
+    if pages == "changed":  # a new PDF, ingested in the old one's place
+        page = workspace.student_page(student.student_key, student.pages[-1].number)
+        page.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (9, 9)).save(page)
+
+    write_report(workspace, KEY, [student])
+
+    applied = pages != "changed"
+    assert detail_of(workspace, "Q4.b.c1")[0] == ("0.5" if applied else "2")
+    feedback = workspace.feedback_md(student.student_key).read_text()
+    assert ("You left out the unit." in feedback) == applied
+    listed = f"{EARLIER_PDF}\n\n- `{student.student_key}`, Q4.b.c1: 0.5.\n"
+    for path in (workspace.run_report_md, workspace.review_md):
+        assert (listed in path.read_text()) != applied
+
+
+def test_the_pages_a_correction_was_made_on_do_not_reopen_a_review(
+    built: Built, tmp_path: Path
+) -> None:
+    """A correction from before the digest was kept is recorded again with one: the
+    entry shows the same, so its stored review still closes it."""
+    workspace = new_workspace(tmp_path)
+    student = copy_student(built, workspace, "typed-in-place")
+    change_grades(workspace, student, "Q4", disputed)
+    made = correction(student, "Q4.b.c1", "0.5")
+    corrections(workspace, made)
+    before = derive(workspace, KEY, [student]).current
+
+    pages = pages_hash(workspace, student)
+    corrections(workspace, made.model_copy(update={"pages_hash": pages}))
+
+    assert before and derive(workspace, KEY, [student]).current == before
 
 
 def disputed(r: GradeRecord) -> GradeRecord:
