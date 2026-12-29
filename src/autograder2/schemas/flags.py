@@ -13,12 +13,11 @@ class FlagCode(StrEnum):
     UNREADABLE = "unreadable"
     READERS_DISAGREE = "readers_disagree"
     GRADERS_DISAGREE = "graders_disagree"
-    NO_EVIDENCE = "no_evidence"
+    UNREAD_WORK = "unread_work"
     ADDRESSED_TO_GRADER = "addressed_to_grader"
     INCOMPLETE = "incomplete"
     UNCLAIMED_WORK = "unclaimed_work"
     WEAK_ATTRIBUTION = "weak_attribution"
-    DUPLICATE_RESPONSE = "duplicate_response"
     HARD_TO_READ = "hard_to_read"
     LOW_RESOLUTION = "low_resolution"
     TRANSCRIPT_DISPUTE = "transcript_dispute"
@@ -34,12 +33,11 @@ SEVERITY: Final[Mapping[FlagCode, Severity]] = {
     FlagCode.UNREADABLE: "high",
     FlagCode.READERS_DISAGREE: "high",
     FlagCode.GRADERS_DISAGREE: "high",
-    FlagCode.NO_EVIDENCE: "high",
+    FlagCode.UNREAD_WORK: "high",
     FlagCode.ADDRESSED_TO_GRADER: "high",
     FlagCode.INCOMPLETE: "high",
     FlagCode.UNCLAIMED_WORK: "medium",
     FlagCode.WEAK_ATTRIBUTION: "medium",
-    FlagCode.DUPLICATE_RESPONSE: "medium",
     FlagCode.HARD_TO_READ: "medium",
     FlagCode.LOW_RESOLUTION: "medium",
     FlagCode.TRANSCRIPT_DISPUTE: "medium",

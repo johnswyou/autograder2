@@ -374,7 +374,7 @@ def test_answer_must_fit_the_response_type(
 
 
 def test_every_flag_code_has_a_severity() -> None:
-    assert len(FlagCode) == 16
+    assert len(FlagCode) == 15
     assert set(SEVERITY) == set(FlagCode)
 
 

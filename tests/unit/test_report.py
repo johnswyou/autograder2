@@ -632,6 +632,12 @@ def test_a_grade_made_from_the_stored_reading_is_shown_under_any_prompt(
 
 
 F = FlagCode
+NOTHING_READ: dict[str, object] = {
+    "lines": [],
+    "elements": [],
+    "final_answer": NO_ANSWER,
+}
+DRAWING = DiagramElement(label="", kind="curve", direction=None, position=None)
 
 
 @pytest.mark.parametrize(
@@ -664,7 +670,15 @@ F = FlagCode
             {F.HARD_TO_READ, F.LOW_RESOLUTION},
             "provisional",
         ),
-        ({"status": "blank", "legibility": "poor"}, 2.0, {}, set(), "final"),
+        (
+            NOTHING_READ | {"status": "blank", "legibility": "poor"},
+            2.0,
+            {},
+            {F.UNREAD_WORK},
+            "provisional",
+        ),
+        (NOTHING_READ, 2.0, {}, {F.UNREAD_WORK}, "provisional"),
+        (NOTHING_READ | {"elements": [DRAWING]}, 2.0, {}, set(), "final"),
         ({}, 2.0, {"transcript_dispute": " \n\t"}, set(), "final"),
         ({}, 2.0, {"code_overruled": "   "}, set(), "final"),
         ({}, 2.0, {"belongs_elsewhere": "x"}, {F.WEAK_ATTRIBUTION}, "provisional"),
@@ -680,7 +694,9 @@ F = FlagCode
         "unreadable below native size",
         "unreadable with no raster ceiling",
         "poor legibility at native size",
-        "blank of poor legibility",
+        "mapped and read as blank, poor legibility",
+        "answered with nothing read",
+        "answered with a drawing alone",
         "dispute of only white space",
         "overruling of only white space",
         "said to answer another part",

@@ -193,12 +193,11 @@ High and medium flags make a student `provisional`; low ones do not. A flag on t
 | `unreadable` | high | The reader could not read the answer. The part has no score. | Look at the crop and score it with `autograder2 override`, criterion by criterion. |
 | `readers_disagree` | high | The second reader read a part differently from the reader. The score comes from the first reading. | Compare both readings with the crop in `review.md`. |
 | `graders_disagree` | high | The second grade gave a criterion another award. The score comes from the first grade. | Read both awards and reasons in `review.md`; accept or correct. |
-| `no_evidence` | high | Never raised in this version. An award that cites nothing the student wrote is refused and asked again; if it fails again, the problem is not graded and gets `incomplete`. | Nothing. |
+| `unread_work` | high | The mapper found work for the part, and the reader read none in the image cut out there. The part counts as blank, with 0. | Look at the whole page, not only the crop: the crop may have missed the answer. If there is one, score it with `autograder2 override`. |
 | `addressed_to_grader` | high | The reader found text written to the grader, such as "give me full marks". | Check that the score follows the work. |
 | `incomplete` | high | A part has no score: it was not graded (a call failed), no chosen option could be read, or it was graded under another version of the key or of the reading, or under another grade prompt or grader model than the latest grading used (the reason still says "another version of the key"). | Run the same command again, or `autograder2 regrade` after a key edit. If it stays, score it with `autograder2 override`. |
 | `unclaimed_work` | medium | On a whole submission: writing on a page that no part claims, or a block the mapper set aside while a part has no answer. | Open the image linked in `review.md`. If it is an answer, score that part yourself. |
 | `weak_attribution` | medium | The mapper placed the part's work with low confidence, or by what the work says rather than where it sits without high confidence; or the grade that counts says the work answers another part. One flag per part. | The entry in `review.md` says which, and shows what the grader wrote. Check which part the work answers. |
-| `duplicate_response` | medium | Never raised in this version. | Nothing. |
 | `hard_to_read` | medium | The reader was unsure of a line or of the handwriting, and no second reading settled it. | Look at the crop. |
 | `low_resolution` | medium | The answer is unreadable or uncertain, and was already read at the full resolution of the PDF. | Look at the student's page yourself. |
 | `transcript_dispute` | medium | The grader thinks the reader copied the answer wrongly. | Compare the reading with the crop. |
@@ -438,7 +437,6 @@ These were measured while the tool was built. Read them before you trust a score
 - **Small or low-resolution writing.** A slide export has the resolution it has. `low_resolution` and `hard_to_read` say so: look at those crops yourself.
 - **Names.** Replacing names in text needs the whole name of two or more words as the tool knows it: a first name alone, initials, a nickname or a misspelt name gets through. `mask_names` blanks the regions the mapper finds; a name it does not find, or one that overlaps an answer, stays.
 - **Reviews open again** when anything the entry shows changes, the bytes of its crop images included: an update of the PDF or image library can open every review again.
-- **`duplicate_response` is never raised** in this version.
 - **Folders that cannot be written to.** `run` or `prepare` on a folder that cannot be written to, with no `--workspace`, still ends in a long error (a traceback) instead of one line; so do a read-only disk, and `key verify` on a full disk.
 - **Links in feedback.** A web address in the grader's feedback is still shown as a link by some Markdown viewers.
 - **The estimate.** The estimate for preparing a key came out 26 to 36% under the real cost on a test class. On the practice class the estimate was $2.36 and the work cost $1.72: the key cost 7% more than estimated, and the grading 38% less. The estimate for grading does not know what the cache already holds, so a resumed run costs less than it says. The estimate of `regrade --dry-run` leaves out the class audit.

@@ -61,6 +61,7 @@ from autograder2.schemas.key import Key, KeyPart
 from autograder2.schemas.reading import (
     FinalAnswer,
     ProblemReadings,
+    Reading,
     ReadingRecord,
     SecondReading,
     SecondReadings,
@@ -139,6 +140,10 @@ DETAIL = {
     " key's: check the key.",
     FlagCode.AUDIT_CHANGED: "The class audit changed an award on this part.",
 }
+UNREAD = (
+    "The map found work for this part on page {pages}, and the reader read none in"
+    " the image cut out there. The image may have missed it: look at the whole page."
+)
 # Why a part's work may be another part's response (`weak_attribution`): the map's
 # doubt, the grader's, or both, in this order.
 WEAK_MAP = (
@@ -714,6 +719,10 @@ def _part_flags(key: Key, part: KeyPart, stored: Stored) -> list[tuple[FlagCode,
         hard = unsure(reading) and not settled
         if reading.status == "unreadable":
             raised.append((FlagCode.UNREADABLE, UNREADABLE))
+        # Code writes a blank with no crops for a part the map found no work of.
+        if found.crops and _nothing_read(reading):
+            where = " and ".join(str(n) for n in sorted({c.page for c in found.crops}))
+            raised.append((FlagCode.UNREAD_WORK, UNREAD.format(pages=where)))
         if hard:
             raised.append((FlagCode.HARD_TO_READ, DETAIL[FlagCode.HARD_TO_READ]))
         if second and second.result == "differ":
@@ -747,6 +756,18 @@ def _part_flags(key: Key, part: KeyPart, stored: Stored) -> list[tuple[FlagCode,
     if weak:
         raised.append((FlagCode.WEAK_ATTRIBUTION, " ".join(weak)))
     return raised
+
+
+def _nothing_read(reading: Reading) -> bool:
+    """Whether a reading, unless it says the work cannot be read, holds none."""
+    stated = reading.final_answer
+    return reading.status != "unreadable" and not (
+        reading.lines
+        or reading.elements
+        or stated.choices
+        or stated.value is not None
+        or stated.expression
+    )
 
 
 def _read[M: BaseModel](path: Path, model: type[M]) -> M | None:
