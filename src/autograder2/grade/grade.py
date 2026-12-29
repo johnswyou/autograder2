@@ -315,6 +315,12 @@ def graded_from(part: KeyPart, readings: Mapping[str, ReadingRecord]) -> str:
     return hashlib.sha256(" ".join([own, *found]).encode()).hexdigest()[:12]
 
 
+# Why `by_code` takes points off, where the reason does not give the answer away: the
+# report shows the student these.
+NO_RESPONSE = "No response."
+TWO_MARKED = "Two or more options are marked; the question has one."
+
+
 def by_code(part: KeyPart, reading: Reading) -> Grade:
     """The grade code gives a part read blank (zero on every criterion) or a choice
     part with an option read (full points when `right` holds, else zero; two or more
@@ -323,9 +329,9 @@ def by_code(part: KeyPart, reading: Reading) -> Grade:
     single = part.response_type == "multiple_choice"
     one = single or len(options(part.answer.choices)) == 1
     if reading.status == "blank":
-        earned, why = False, "No response."
+        earned, why = False, NO_RESPONSE
     elif one and len(options(read)) > 1:
-        earned, why = False, "Two or more options are marked; the question has one."
+        earned, why = False, TWO_MARKED
     else:
         earned = right(part, read)
         either = " or " if single else ", "

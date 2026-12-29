@@ -49,6 +49,10 @@ NEAR_WHOLE = (
     " no unit of measurement. It is wrong if the answer is a count, a year or an exact"
     " calculation, and right only if it is an estimate."
 )
+COPIED = (
+    "The expression equals the key's, and the question prints it: it may be copied"
+    " where another form is asked for."
+)
 _ROOT2, _ROOT3 = math.sqrt(2), math.sqrt(3)
 
 _FUNCTIONS: dict[str, Callable[[complex], complex]] = {
@@ -72,6 +76,9 @@ _OPERATORS: dict[str, Callable[[complex, complex], complex]] = {
     "*": complex.__mul__,
     "/": complex.__truediv__,
 }
+_LEADING_NAME = re.compile(r"^\s*[A-Za-z][A-Za-z0-9_]*\s*=", re.ASCII)
+# "+-" is also plus or minus, and "x^1/2" is more often a root than half of x.
+_TWO_WAYS = re.compile(r"\+-|\^\s*1\s*/")
 # A number may carry an exponent (`2.5e3`, `1E-3`): one number, not a number and a
 # name.
 _TOKEN = re.compile(
@@ -121,7 +128,10 @@ def check_answer(part: KeyPart, reading: Reading, policies: Policies) -> Check |
             rel_tol = (
                 policies.rel_tol if part.answer.rel_tol is None else part.answer.rel_tol
             )
-            return _expression(part.answer.expression, expression, rel_tol)
+            found = _expression(part.answer.expression, expression, rel_tol)
+            if found.verdict == MATCH and _copied(part, expression or ""):
+                return Check(UNSURE, COPIED)
+            return found
     except Exception:  # a unit Pint chokes on, a value out of Decimal's range
         return Check(UNSURE, "The check could not be completed.")
     return None
@@ -296,6 +306,17 @@ def _figures(x: Decimal, k: int) -> Decimal:
 # --- expressions -------------------------------------------------------------------
 
 
+def _copied(part: KeyPart, said: str) -> bool:
+    """Whether `said` stands in the question as it is, and is not how the key writes
+    its answer. White space and "*" do not count, nor does a leading "name ="."""
+
+    def bare(text: str) -> str:
+        return re.sub(r"[\s*]", "", text)
+
+    said = bare(_LEADING_NAME.sub("", said))
+    return said in bare(part.prompt) and said != bare(part.answer.expression or "")
+
+
 def _expression(key_text: str, said_text: str | None, rel_tol: float) -> Check:
     if not (said_text or "").strip():
         return Check(UNSURE, "No expression is stated.")
@@ -329,7 +350,10 @@ def _expression(key_text: str, said_text: str | None, rel_tol: float) -> Check:
     found = {_compare(key, said, log, tol) for log in logs}
     if len(found) > 1:
         return Check(UNSURE, "Whether log is base 10 or natural decides it.")
-    return found.pop()
+    result = found.pop()
+    if result.verdict == NO_MATCH and (_bare_angle(key) or _bare_angle(said)):
+        return Check(UNSURE, "An angle written as a plain number may be in degrees.")
+    return result
 
 
 def _parse(text: str) -> Node:
@@ -342,11 +366,14 @@ def _parse(text: str) -> Node:
         atom  := number | name | function "(" expr ")" | "(" expr ")"
 
     after dropping a leading "name =". Raises `_Unclear` for a product written side
-    by side after a `/` (`a/2b`) or after a power (`x^2y`), and `_Unreadable` for
-    anything else outside the grammar or its limits."""
+    by side after a `/` (`a/2b`) or after a power (`x^2y`), for `+-` (plus or minus)
+    and for `^1/` (`x^1/2`, a root), and `_Unreadable` for anything else outside the
+    grammar or its limits."""
     if len(text) > MAX_LENGTH:
         raise _Unreadable
-    text = re.sub(r"^\s*[A-Za-z][A-Za-z0-9_]*\s*=", "", text, count=1, flags=re.ASCII)
+    if _TWO_WAYS.search(text):
+        raise _Unclear
+    text = _LEADING_NAME.sub("", text)
     parser = _Parser(text)
     tree = parser.expr()
     if parser.at < len(parser.tokens):
@@ -460,6 +487,15 @@ def _names(tree: Node, kind: str) -> set[str]:
     return found
 
 
+def _bare_angle(tree: Node) -> bool:
+    """Whether `tree` takes the sine, cosine or tangent of a number as typed."""
+    match tree:
+        case ("f", "sin" | "cos" | "tan", ("n", number)):
+            return number != math.pi
+        case _:
+            return any(isinstance(c, tuple) and _bare_angle(c) for c in tree[1:])
+
+
 def _alike(name: str, known: set[str]) -> bool:
     """Whether `name`, which the key's expression lacks, may still be the key's:
     another case, no underscore, `e` or `pi`, or the key's names side by side."""
@@ -526,6 +562,7 @@ def _compare(
     names = sorted(_names(key, "v") | _names(said, "v"))
     agree: list[bool] = []
     near: list[bool] = []
+    gaps: list[float] = []
     for i in range(POINTS):
         # Irrational steps, so no two names share a value at any point.
         at = {
@@ -540,6 +577,7 @@ def _compare(
         if cmath.isfinite(a) and cmath.isfinite(b) and all(real):
             agree.append(math.isclose(a.real, b.real, rel_tol=1e-9, abs_tol=1e-12))
             near.append(abs(b.real - a.real) <= rel_tol * (abs(a.real) or 1))
+            gaps.append(b.real - a.real)
     if len(agree) < 3:
         return Check(UNSURE, "The expressions could not be evaluated at enough points.")
     if all(agree):
@@ -549,6 +587,10 @@ def _compare(
             MATCH,
             "The expression is within tolerance of the key's at every point tried.",
         )
-    if not any(agree):
+    if "C" in names and math.isclose(min(gaps), max(gaps), abs_tol=1e-9):
+        return Check(UNSURE, "A constant apart from the key's, which + C may take up.")
+    if not any(near) and not any(agree):
         return Check(NO_MATCH, "The expression differs from the key's at every point.")
-    return Check(UNSURE, "The expression equals the key's at some points, not all.")
+    return Check(
+        UNSURE, "The expression equals or is near the key's at some points, not all."
+    )

@@ -1,6 +1,7 @@
 """The answer check in code (src/autograder2/grade/check.py): the table of pairs,
 hostile input, and the property that an expression is equivalent to itself."""
 
+import re
 import time
 from typing import Any
 
@@ -36,7 +37,9 @@ def numeric(**fields: Any) -> KeyPart:
 
 
 def symbolic(expression: str) -> KeyPart:
-    return PARTS["Q5.a"].model_copy(update={"answer": answer(expression=expression)})
+    # The part's own question prints an expression some cases state.
+    changed = {"prompt": "p", "answer": answer(expression=expression)}
+    return PARTS["Q5.a"].model_copy(update=changed)
 
 
 def stated(**fields: Any) -> Reading:
@@ -276,6 +279,19 @@ EXPRESSIONS: list[tuple[str, str, str, str]] = [
     ("a fraction rounded", "1/3", "0.333", MATCH),
     ("a root over two rounded", "sqrt(2)/2", "0.707", MATCH),
     ("a coefficient 5% off", "2*pi*r", "6.6 r", NO_MATCH),
+    ("rounded, near a zero", "5.196*t - 4.9*t^2", "5.2*t - 4.9*t^2", UNSURE),
+    # The constant of integration takes up a constant difference.
+    ("another antiderivative", "-cos(2*x)/4 + C", "sin(x)^2/2 + C", UNSURE),
+    ("a log's constant", "log(x) + C", "log(3*x) + C", UNSURE),
+    ("a wrong antiderivative", "x^2 + C", "x^3 + C", NO_MATCH),
+    ("a constant with no + C", "x^2", "x^2 + 1", NO_MATCH),
+    ("degrees typed as they are", "v0*cos(37*pi/180)", "v0*cos(37)", UNSURE),
+    ("a key in degrees", "20*sin(30)", "10", UNSURE),
+    ("a wrong function of a name", "v*sin(x)", "v*cos(x)", NO_MATCH),
+    ("plus or minus", "2 - 3*x", "2 +- 3*x", UNSURE),
+    ("a minus after a plus", "2 - 3*x", "2 + -3*x", MATCH),
+    ("a root as ^1/2", "sqrt(x)", "x^1/2", UNSURE),
+    ("a power over a number", "x^3/3", "1/3*x^3", MATCH),
 ]
 
 
@@ -310,6 +326,28 @@ def test_a_stated_expression_is_checked_against_the_key(
     key: str, said: str, verdict: str
 ) -> None:
     found = check_answer(symbolic(key), stated(expression=said), ON)
+
+    assert found is not None and found.verdict == verdict
+
+
+@pytest.mark.parametrize(
+    ("prompt", "key", "said", "verdict"),
+    [
+        ("Factor x^2 - 5x + 6.", "(x - 2)*(x - 3)", "x^2 - 5*x + 6", UNSURE),
+        ("Factor x^2 - 5x + 6.", "(x - 2)*(x - 3)", "y = x^2-5x+6", UNSURE),
+        ("Simplify (x^2 - 9)/(x - 3).", "x + 3", "(x^2 - 9)/(x - 3)", UNSURE),
+        ("Factor x^2 - 5x + 6.", "(x - 2)*(x - 3)", "(x-3)(x-2)", MATCH),
+        # Here the printed expression is the answer.
+        ("Which is larger, 2*x + 1 or x?", "2x + 1", "2*x + 1", MATCH),
+    ],
+    ids=["copied", "with a name", "a fraction", "worked", "the key is printed"],
+)
+def test_an_expression_copied_from_the_question_is_left_to_the_grader(
+    prompt: str, key: str, said: str, verdict: str
+) -> None:
+    part = symbolic(key).model_copy(update={"prompt": prompt})
+
+    found = check_answer(part, stated(expression=said), ON)
 
     assert found is not None and found.verdict == verdict
 
@@ -506,6 +544,9 @@ EXPRESSION = st.recursive(LEAVES, grow, max_leaves=4).filter(
 )
 
 
+DEGREES = re.compile(r"\b(sin|cos|tan)\(\s*[0-9.]+\s*\)")
+
+
 @given(st.lists(EXPRESSION, min_size=1, max_size=4))
 def test_an_expression_is_equivalent_to_itself_reordered_and_not_plus_one(
     terms: list[str],
@@ -520,4 +561,5 @@ def test_an_expression_is_equivalent_to_itself_reordered_and_not_plus_one(
 
     assert verdict(whole) == MATCH
     assert verdict(" + ".join(reversed(terms))) == MATCH
-    assert verdict(f"{whole} + 1") == NO_MATCH
+    # The sine of a plain number may be in degrees, so that is never a mismatch.
+    assert verdict(f"{whole} + 1") == (UNSURE if DEGREES.search(whole) else NO_MATCH)

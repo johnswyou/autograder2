@@ -28,7 +28,13 @@ from autograder2.grade.coverage import (
     unclaimed_lines,
     unclaimed_shown,
 )
-from autograder2.grade.grade import graded_from, levels, part_points
+from autograder2.grade.grade import (
+    NO_RESPONSE,
+    TWO_MARKED,
+    graded_from,
+    levels,
+    part_points,
+)
 from autograder2.grade.ingest import IngestSummary
 from autograder2.grade.map import name_counts
 from autograder2.grade.read import digest, problem_of, unsure
@@ -80,6 +86,7 @@ OTHER_READING = (
     "It was graded from another reading of the work and is to be graded again."
 )
 UNGRADED = "No reading or no grade was recorded for it."
+WRONG_CHOICE = "The answer marked is not the right one."
 # Before the requirement of a criterion the class audit lowered from its full
 # points, in place of whatever the grader wrote then (often praise): the student's
 # file never shows the audit's own reason.
@@ -900,7 +907,13 @@ def _feedback(
             sum_of(mine), points_of(key, (s.part for s in mine)), "not fully scored"
         )
         # Every problem id is "Q" and its number (the PartId pattern).
-        lines += ["", f"## Problem {problem[1:]}: {worth}"]
+        name = f"Problem {problem[1:]}"
+        # Numbering can start again in each section of an assignment.
+        alone = [s.part.label for s in mine if s.part.id == problem]
+        plain = ("", problem[1:], name.casefold())
+        if any(label.strip(" .()").casefold() not in plain for label in alone):
+            name += f" ({one_line(alone[0])})"
+        lines += ["", f"## {name}: {worth}"]
         for s in mine:
             if len(mine) > 1 or s.part.id != problem:
                 points = _out_of(s.awarded, points_of(key, [s.part]), "not scored")
@@ -940,12 +953,22 @@ def _notes(s: Score) -> list[str]:
     if s.record is None:
         return [s.withheld or UNGRADED]
     got = {c.id: c for c in s.record.grade.criteria}
-    return [
+    notes = [
         got[c.id].feedback
+        if c.id in s.overrides or got[c.id].feedback.strip()
+        else _by_code(s.part, got[c.id].rationale)
         for c in s.part.criteria
-        if c.id in s.overrides
-        or (got[c.id].awarded < c.points and got[c.id].feedback.strip())
+        if c.id in s.overrides or got[c.id].awarded < c.points
     ]
+    return list(dict.fromkeys(note for note in notes if note))
+
+
+def _by_code(part: KeyPart, rationale: str) -> str:
+    """What the student is told of points that code took off (the grader always gives
+    feedback of its own): its reason, but not which option is right."""
+    if rationale in (NO_RESPONSE, TWO_MARKED):
+        return rationale
+    return WRONG_CHOICE if part.response_type in CHOICE_TYPES else ""
 
 
 def _audit_lines(found: Mapping[str, PartAudit]) -> list[str]:

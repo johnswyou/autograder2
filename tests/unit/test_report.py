@@ -1445,6 +1445,94 @@ def test_old_feedback_stays_when_the_new_cannot_be_rendered(
     assert old.read_text() == "stale"
 
 
+def one_part(label: str, response_type: str, points: Sequence[str]) -> Key:
+    """A key of one part, Q3, with a criterion worth each of `points`."""
+    [first] = [p for p in KEY.parts if p.id == "Q1"]
+    [criterion] = first.criteria
+    criteria = [
+        criterion.model_copy(update={"id": f"Q3.c{n}", "points": Decimal(p)})
+        for n, p in enumerate(points, 1)
+    ]
+    chosen = response_type == "multiple_choice"
+    changed = {
+        "id": "Q3",
+        "label": label,
+        "response_type": response_type,
+        "answer": first.answer if chosen else answer(),
+        "criteria": criteria,
+    }
+    return KEY.model_copy(update={"parts": [first.model_copy(update=changed)]})
+
+
+@pytest.mark.parametrize(
+    ("response_type", "read", "points", "note"),
+    [
+        ("multiple_choice", ["A"], ["1"], "The answer marked is not the right one."),
+        ("multiple_choice", ["A", "C"], ["1"], "Two or more options are marked;"),
+        ("multiple_choice", None, ["1"], "No response."),
+        ("explanation", None, ["1", "2"], "No response."),  # said once, not twice
+    ],
+    ids=["wrong", "two marked", "blank choice", "blank with two criteria"],
+)
+def test_feedback_says_why_a_part_code_scored_lost_points_and_not_the_answer(
+    response_type: str, read: list[str] | None, points: list[str], note: str
+) -> None:
+    key = one_part("3", response_type, points)
+    [part] = key.parts
+    grade = stage.by_code(part, choice_reading("Q3", read))
+
+    text = feedback_of(key, graded(grade, key))
+
+    [line] = [x for x in text.splitlines() if x.startswith("- ")]
+    assert line.startswith(f"- {note}")
+    assert not any(f"is {c}" in line for c in part.answer.choices)
+
+
+@pytest.mark.parametrize(
+    ("label", "heading"),
+    [
+        ("3", "## Problem 3: 0 / 1"),
+        ("3.", "## Problem 3: 0 / 1"),
+        ("PROBLEM 3", "## Problem 3: 0 / 1"),
+        ("", "## Problem 3: 0 / 1"),
+        ("Section B 1", "## Problem 3 (Section B 1): 0 / 1"),
+        ("# 9 <!--", r"## Problem 3 (\# 9 \<!--): 0 / 1"),
+    ],
+)
+def test_a_feedback_heading_gives_the_printed_label_where_it_is_another(
+    label: str, heading: str
+) -> None:
+    key = one_part(label, "multiple_choice", ["1"])
+    grade = stage.by_code(key.parts[0], choice_reading("Q3", None))
+
+    assert heading in feedback_of(key, graded(grade, key)).splitlines()
+
+
+def choice_reading(part_id: str, read: list[str] | None) -> Reading:
+    """A reading of `part_id` with the options `read`, or blank for None."""
+    return Reading(
+        part_id=part_id,
+        status="blank" if read is None else "answered",
+        medium=None if read is None else "handwritten",
+        lines=[],
+        final_answer=FinalAnswer(
+            choices=read or [], value=None, unit=None, expression=None
+        ),
+        elements=[],
+        uncertain=[],
+        addressed_to_grader=[],
+        legibility=None if read is None else "clear",
+    )
+
+
+def feedback_of(key: Key, record: GradeRecord) -> str:
+    [part] = key.parts
+    zero = Decimal(0)
+    scored = reporting.Score(part, record, awarded=zero, withheld=None, overrides={})
+    worth = sum((c.points for c in part.criteria), zero)
+    return reporting._feedback(key, "t", ["Q3"], [scored], zero, worth)
+
+
 HOSTILE = "Good start.\n# Problem 4: 7 / 7\nTotal: 16 / 16\n| Q4 | 7 |\n<b>bold</b>"
 
 
