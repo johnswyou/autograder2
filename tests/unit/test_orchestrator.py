@@ -276,6 +276,7 @@ def test_run_prepares_then_grades(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     a_pdf_in_subs(tmp_path, monkeypatch)
+    Path("r.csv").write_text("Ada Quill\n")  # read before the key is paid for
     calls: list[tuple[str, tuple[object, ...]]] = []
     monkeypatch.setattr(
         "autograder2.cli.prepare", lambda *a: calls.append(("prepare", a))
