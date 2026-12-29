@@ -85,7 +85,11 @@ def store_class(workspace: Workspace, key: Key, summary: IngestSummary) -> None:
         who = student.student_key
         for q in PROBLEMS:
             readings = [
-                ReadingRecord(provenance=NOBODY, reading=r, crops=[CROP])
+                ReadingRecord(
+                    provenance=NOBODY,
+                    reading=r,
+                    crops=[] if r.status == "blank" else [CROP],
+                )
                 for r in truth.readings
                 if problem_of(r.part_id) == q
             ]
