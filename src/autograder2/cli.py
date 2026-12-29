@@ -1326,8 +1326,9 @@ def _print_estimate(
     else:
         lines.append(
             f"No spec yet: prepare is estimated from the blank's {len(blank)} pages,"
-            " with the fixture assignment's problems and parts per page, so the"
-            " grade estimate is rougher too."
+            " with the fixture assignment's problems and parts per page. Questions"
+            " answered in sentences have cost 2 to 6 times as much; a dry run of"
+            " `grade`, once the key exists, counts the real questions."
         )
     for line in lines:
         typer.echo(f"- {line}")

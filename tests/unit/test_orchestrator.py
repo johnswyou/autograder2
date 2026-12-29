@@ -1022,7 +1022,10 @@ def test_a_dry_run_of_run_on_a_new_workspace_lists_models_and_spends_nothing(
     assert not new.config_lock_toml.exists() and not (new.root / "key").exists()
     assert not (new.root / "out").exists()
     assert "configured, not pinned yet" in result.output
-    assert any(line.startswith("- No spec yet:") for line in result.output.splitlines())
+    [rough] = [
+        line for line in result.output.splitlines() if line.startswith("- No spec yet:")
+    ]
+    assert "cost 2 to 6 times as much" in rough
 
 
 def test_the_lock_holds_the_version_of_every_prompt_file(

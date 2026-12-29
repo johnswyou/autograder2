@@ -83,7 +83,8 @@ def present(truth: DiagramElement, found: list[DiagramElement]) -> bool:
     for element in found:
         if element.kind.lower() != truth.kind.lower():
             continue
-        if not stems(truth.direction) <= stems(element.direction):
+        said = stems(element.direction)  # "up" is in "upward" too
+        if not all(any(s.startswith(t) for s in said) for t in stems(truth.direction)):
             continue
         if numbers(truth.position):
             if numbers(element.position) == numbers(truth.position):
