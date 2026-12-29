@@ -74,7 +74,8 @@ class SharedStem(Schema):
 
 
 # `total_points` is the total the page prints for the whole assignment, null when
-# it prints none; `scoring_rules`, each rule it prints on which questions count.
+# it prints none; `scoring_rules`, each rule it prints on which questions count;
+# `working`, each instruction it prints to show working.
 class PageParse(Schema):
     model_config = _ALL_ASKED
 
@@ -82,6 +83,7 @@ class PageParse(Schema):
     shared_stems: list[SharedStem]
     total_points: Points | None = None
     scoring_rules: list[str] = []
+    working: list[str] = []
 
 
 async def parse(
@@ -124,7 +126,7 @@ async def parse(
 
     async def stitch(results: list[PageParse]) -> Spec:
         confirmed, notes = confirmed_items(results, pages)
-        alone = {"total_points", "scoring_rules"}  # nothing to stitch
+        alone = {"total_points", "scoring_rules", "working"}  # nothing to stitch
         read_pages = [
             {"page": number, **found.model_dump(mode="json", exclude=alone)}
             for number, found in enumerate(confirmed, 1)
@@ -161,7 +163,10 @@ async def parse(
         )
     spec = with_text_bands(spec, pages, results)
     rules = dict.fromkeys(rule for found in results for rule in found.scoring_rules)
-    spec = spec.model_copy(update={"scoring_rules": list(rules)})
+    working = dict.fromkeys(line for found in results for line in found.working)
+    spec = spec.model_copy(
+        update={"scoring_rules": list(rules), "working": list(working)}
+    )
     write_model(workspace.spec_json, spec)
     return spec
 

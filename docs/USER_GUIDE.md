@@ -50,7 +50,7 @@ Until you set them, with one of these options or by hand, the points of each par
 Read these files in the workspace's `key/` folder before you grade:
 
 - `verification.md`: how each part was checked, both answers, and the referee's reason. Its first lines name the parts that need a look, the printed point values that were left out, and the printed rules the tool does not apply, such as "Answer any two".
-- `rubric.md`: each part's criteria and points. A rubric can split one answer into several criteria, so that a correct answer put in other words loses a point. It can also give a point for the working where the page has only a line for the answer: a right answer alone then loses that point. Delete such a criterion if you do not want it. Read the file before grading.
+- `rubric.md`: each part's criteria and points. A rubric can split one answer into several criteria, so that a correct answer put in other words loses a point. A right answer with no working earns full points unless the blank asks for working, in the question itself or in a printed instruction such as "Show all your work": the criteria for its working then end "or gives the correct final result with no working". If you ask for working some other way, such as in class, delete those words in `key.yaml`. Read the file before grading.
 - `solutions.md`: the key's solution of each part.
 - `key.yaml`: the key itself, the one file you edit.
 

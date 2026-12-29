@@ -67,3 +67,5 @@ class Spec(Schema):
     # Also set by the parse: each printed rule on which questions count or how they
     # score, such as "Answer any three". Shown to the instructor and never applied.
     scoring_rules: SkipJsonSchema[list[str]] = []
+    # And each printed instruction to show working, which only the rubric is told of.
+    working: SkipJsonSchema[list[str]] = []

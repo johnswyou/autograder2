@@ -2,7 +2,7 @@ You are reading one page of an assignment so that each of its questions can late
 
 Leave out everything on the page that is not a question: titles, headers and footers, page numbers, name and date lines, and instructions on how to work or how to answer, such as "Show all your work" or "Choose the one best answer". Keep anything a solver needs, such as given values or what an answer must be expressed in terms of. When such text serves several questions or sub-parts, it is a shared stem.
 
-Return a JSON object with four fields, `items`, `shared_stems`, `total_points` and `scoring_rules`.
+Return a JSON object with five fields, `items`, `shared_stems`, `total_points`, `scoring_rules` and `working`.
 
 `items` lists the questions and sub-parts printed on the page, in reading order. A question with sub-parts gives one item for its introduction and one item for each sub-part, and a sub-part with sub-parts of its own is treated the same way. Each item has these fields:
 
@@ -25,6 +25,8 @@ Return a JSON object with four fields, `items`, `shared_stems`, `total_points` a
 `total_points` is the number of points the page prints as the total for the whole assignment, such as 65 for "Total: 65 points". Null when the page prints none. A total for one section or one page is not this.
 
 `scoring_rules` lists each printed instruction that changes which questions count or what an answer scores, word for word: a choice of questions such as "Answer any three of the five questions", a bonus or extra-credit question, a penalty for a wrong answer, a lowest score that is dropped. Name the section it is printed for when its own words do not, as in "Section B: Answer any two". Point values are not such rules, and neither are instructions on how to work or how to mark an answer, such as "Show all your work" or "Circle the correct word". Empty when there is none.
+
+`working` lists each instruction printed for the whole assignment, a section or several questions that asks students to show their working, steps or reasoning, word for word, such as "Show all your work" or "No credit without supporting work". Name the section or questions it is printed for when its own words do not, as in "Section B: Show your steps". An instruction printed as part of one question stays in that question's `text` and is not listed here. Empty when there is none.
 
 Response types. Choose the one that fits what will be checked in the student's final answer:
 

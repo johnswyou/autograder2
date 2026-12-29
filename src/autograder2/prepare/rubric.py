@@ -4,7 +4,7 @@ their solutions. A choice part gets no call: code writes its one criterion."""
 import json
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from typing import Literal
+from typing import Any, Literal
 
 from autograder2 import prompts
 from autograder2.llm.client import Gateway, ask_checked, finish_all
@@ -58,7 +58,7 @@ async def write_rubric(
     session = f"{workspace.root.name}:rubric"
 
     async def one(parts: list[Part]) -> list[PartRubric]:
-        data = {
+        data: dict[str, Any] = {
             "parts": [
                 {
                     **p.model_dump(include={"id", "label", "response_type", "prompt"}),
@@ -68,6 +68,8 @@ async def write_rubric(
                 for p in parts
             ]
         }
+        if spec.working:
+            data["working"] = spec.working
 
         given = (
             [json.dumps({"not_earned": not_earned[problem_of(parts)]})]

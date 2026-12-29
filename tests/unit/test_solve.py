@@ -90,6 +90,7 @@ class Server:
                 "parts": [p["id"] for p in parts],
                 "retry": retry,
                 "session": body["session_id"],
+                "working": json.loads(texts[0]).get("working"),
             }
         )
         skip = self.skip if self.only in (None, schema) else frozenset()
@@ -188,6 +189,22 @@ def test_each_problem_is_solved_with_its_pages_and_a_choice_gets_no_rubric_call(
         ("Solution", "Q4.a", 2, "ws:solve"),
         ("Solution", "Q5.a", 2, "ws:solve"),
     ]
+
+
+def test_only_the_rubric_is_told_of_a_printed_instruction_to_show_work(
+    tmp_path: Path,
+) -> None:
+    told, plain = Server(), Server()
+    show = ["Show all your work."]
+
+    run(tmp_path / "told", told, SPEC.model_copy(update={"working": show}))
+    run(tmp_path / "plain", plain)
+
+    assert {(r["schema"], str(r["working"])) for r in told.requests} == {
+        ("Solution", "None"),
+        ("Rubric", str(show)),
+    }
+    assert all(r["working"] is None for r in plain.requests)
 
 
 def test_a_part_left_out_is_asked_for_once_more_with_the_problem_attached(
