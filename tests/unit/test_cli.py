@@ -707,6 +707,35 @@ def test_a_new_key_takes_the_printed_points_unless_told_otherwise(
     assert (follows in rubric) == bool(said)
 
 
+def test_a_printed_rule_the_tool_does_not_apply_is_said_and_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    workspace = prepared_key(tmp_path, monkeypatch)
+    workspace.key_yaml.unlink()
+    rule = "Answer any three.\n## Forged"
+    spec = reused_spec(2).model_copy(update={"scoring_rules": [rule]})
+    write_model(workspace.spec_json, spec)
+
+    async def stages(*args: object) -> tuple[Key, Verification]:  # replaced
+        return key_of(spec), Verification(
+            checker="maker/vision-2", keyed=False, parts=[]
+        )
+
+    monkeypatch.setattr("autograder2.cli._key", stages)
+
+    result = runner.invoke(app, ["prepare", "blank.pdf", "--workspace", "ws"])
+
+    assert result.exit_code == 0, result.output
+    assert (
+        "Rules on the blank that the tool does not apply, such as which questions"
+        " count: 1. ws/key/verification.md lists them."
+    ) in result.output.splitlines()
+    assert "Forged" not in result.output
+    look = workspace.verification_md.read_text()
+    assert "- Answer any three. \\#\\# Forged\n" in look
+
+
 def test_ignoring_printed_points_takes_them_out_of_a_key_that_has_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

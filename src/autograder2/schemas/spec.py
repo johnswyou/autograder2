@@ -64,3 +64,6 @@ class Spec(Schema):
     # for the whole assignment, which is only ever compared with the key's.
     unconfirmed_points: SkipJsonSchema[list[str]] = []
     printed_total: SkipJsonSchema[Points | None] = None
+    # Also set by the parse: each printed rule on which questions count or how they
+    # score, such as "Answer any three". Shown to the instructor and never applied.
+    scoring_rules: SkipJsonSchema[list[str]] = []

@@ -15,6 +15,7 @@ import math
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from decimal import Decimal
 from typing import Any, Final, Literal, cast
 
 from pydantic import model_validator
@@ -49,6 +50,10 @@ type Compared = Literal["agree", "differ", "cannot tell", "not compared"]
 AGREE: Final = "agree"
 DIFFER: Final = "differ"
 UNSURE: Final = "cannot tell"
+RULES = (
+    "Rules on the blank that the tool does not apply (every part is scored for every"
+    " student, and counts toward the total)"
+)
 NOT_COMPARED: Final = "not compared"  # the second solve failed
 # The response types whose answers code compares. Any other goes to the referee.
 COMPARED = (*CHOICE_TYPES, "numeric", "symbolic")
@@ -397,6 +402,9 @@ def arithmetic(found: PartSolution, policies: Policies) -> str | None:
     if whole and round(got) != value:
         return WRONG
     tol = policies.rel_tol if found.answer.rel_tol is None else found.answer.rel_tol
+    if not tol and math.isfinite(value):  # exact: money to the cent, as written
+        places = -int(Decimal(str(value)).as_tuple().exponent)
+        got = round(got, max(places, 0))
     return PASSES if abs(got - value) <= tol * (abs(value) or 1) else WRONG
 
 
@@ -531,12 +539,18 @@ def _tried(v: Verdict) -> list[str]:
     return lines
 
 
-def verification_md(record: Verification, key: Key, printed: Sequence[str] = ()) -> str:
+def verification_md(
+    record: Verification,
+    key: Key,
+    printed: Sequence[str] = (),
+    rules: Sequence[str] = (),
+) -> str:
     """For the instructor, never read back, rendered from `record` with the
     headings of `key`: who made the second solutions, the counts by state, the parts
     that need a look and what to do, and the lines `printed` on the points the blank
-    prints (`printed_notes`); then each part's state, both final answers,
-    the arithmetic checks and the referee's reason. Where the referee preferred the
+    prints (`printed_notes`), and the `rules` on which questions count that it prints
+    and the tool does not apply; then each part's state, both final answers, the
+    arithmetic checks and the referee's reason. Where the referee preferred the
     second solution to an existing key, the second solution in full, so that the key
     can be corrected by hand. Then the part's self-test. Whatever a model wrote is
     kept to one line, or fenced by more backticks than it holds."""
@@ -578,6 +592,9 @@ def verification_md(record: Verification, key: Key, printed: Sequence[str] = ())
     if printed:
         lines += ["Printed points that need a look:", ""]
         lines += [*(f"- {line}" for line in printed), ""]
+    if rules:
+        lines += [f"{RULES}:", ""]
+        lines += [*(f"- {one_line(rule)}" for rule in rules), ""]
     rulings = {
         None: "not asked",
         "same": "the two agree in substance",

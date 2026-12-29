@@ -322,9 +322,11 @@ class Server:
         read: Callable[[str], PageItem] | None = None,
         total: Decimal | None = None,
         invented: Sequence[PrintedPoints] = (),
+        rules: Sequence[str] = (),
     ) -> None:
         self.first, self.again, self.shift = first, again or {}, shift
         self.read, self.total, self.invented = read or item, total, invented
+        self.rules = list(rules)
         self.page_reads: list[tuple[int, list[str]]] = []
         self.stitches = 0
         self.stitched_points: list[str | None] = []
@@ -343,10 +345,12 @@ class Server:
                     items=[self.read(x) for x in printed],
                     shared_stems=[],
                     total_points=self.total if page == 1 else None,
+                    scoring_rules=self.rules if page > 1 else [],
                 )
             )
         self.stitches += 1
         read = json.loads(texts[0])["results"]
+        assert not any("scoring_rules" in r for r in read)  # nothing to stitch
         items = [(r["page"], i) for r in read for i in r["items"]]
         self.stitched_points = [i["points"] for _, i in items]
         return self.reply(
@@ -568,6 +572,18 @@ def test_a_spec_without_printed_points_reads_as_one_that_found_none() -> None:
     assert (spec.printed_points, spec.unconfirmed_points, spec.printed_total) == (
         *([], [], None),
     )
+
+
+def test_a_rule_on_which_questions_count_is_kept_once_in_the_spec(
+    tmp_path: Path,
+) -> None:
+    rule = "Answer any three of the five questions."
+    server = Server({1: ["1."], 2: ["2."], 3: ["3."]}, rules=[rule])
+
+    spec = run_parse(tmp_path, server)
+
+    assert spec.scoring_rules == [rule]  # both pages print it
+    assert "scoring_rules" not in json.dumps(Spec.model_json_schema())
 
 
 def test_a_spec_that_fails_is_saved_for_correction_and_raises(tmp_path: Path) -> None:

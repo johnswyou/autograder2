@@ -529,7 +529,7 @@ def prepare(
         notes = printed_notes(spec, key) if printed else []
         save_key(ws.key_yaml, key)
         write_markdown(ws, key)
-        _write_verification(ws, record, key, notes)
+        _write_verification(ws, record, key, spec, notes)
     except (
         OSError,
         StageError,
@@ -637,11 +637,20 @@ def _pinned_as_set(ws: Workspace, config: Config, lock: Lock) -> None:
 
 
 def _write_verification(
-    ws: Workspace, record: Verification, key: Key, printed: Sequence[str]
+    ws: Workspace, record: Verification, key: Key, spec: Spec, printed: Sequence[str]
 ) -> None:
-    """Write both verification files; `printed` is `printed_notes`' lines."""
+    """Write both verification files; `printed` is `printed_notes`' lines. Say how
+    many rules the blank prints that are not applied: a model copied their words, so
+    they are not printed here."""
     write_model(ws.verification_json, record)
-    ws.verification_md.write_text(verification_md(record, key, printed), "utf-8")
+    rules = spec.scoring_rules
+    text = verification_md(record, key, printed, rules)
+    ws.verification_md.write_text(text, "utf-8")
+    if rules:
+        typer.echo(
+            "Rules on the blank that the tool does not apply, such as which questions"
+            f" count: {len(rules)}. {ws.verification_md} lists them."
+        )
 
 
 def _states(ws: Workspace, key: Key, record: Verification) -> int:
@@ -953,7 +962,8 @@ def key_verify(workspace: KeyWorkspace) -> None:
     try:
         save_key(ws.key_yaml, verified)
         write_markdown(ws, verified)
-        _write_verification(ws, record, verified, printed_notes(spec, verified))
+        notes = printed_notes(spec, verified)
+        _write_verification(ws, record, verified, spec, notes)
     except (OSError, KeyFileError) as error:
         _fail(str(error))
     failed = _states(ws, verified, record)
