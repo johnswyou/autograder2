@@ -171,7 +171,9 @@ def messages() -> tuple[list[re.Pattern[str]], set[str]]:
 
 def printed(quote: str, patterns: list[re.Pattern[str]], plain: set[str]) -> bool:
     """Whether the code prints `quote`: a string of it, with each gap filled by one
-    word (a path, a count) or by another string of the code."""
+    word (a path, a count, one of the guide's students) or by another string of the
+    code."""
+    quote = re.sub(r"\b(Avery|Blake) Example\b", r"\1", quote)
     for pattern in patterns:
         if (match := pattern.fullmatch(quote)) and all(
             not re.search(r"\s", gap) or gap in plain for gap in match.groups()

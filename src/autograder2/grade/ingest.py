@@ -11,6 +11,7 @@ import re
 import shutil
 import unicodedata
 import zipfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -19,7 +20,6 @@ import pypdfium2 as pdfium  # pyright: ignore[reportMissingTypeStubs]
 from pydantic import TypeAdapter, ValidationError
 
 from autograder2.imaging.render import (
-    Sidebar,
     SourceKind,
     classkick_sidebars,
     open_pdf,
@@ -28,6 +28,11 @@ from autograder2.imaging.render import (
 from autograder2.schemas.common import Schema, StudentKey
 from autograder2.schemas.submission import IngestPage, IngestRecord
 from autograder2.workspace import Workspace, read_model, write_model
+
+# A PDF's path inside the folder or ZIP (with "/"), its bytes, and when it was last
+# modified: an mtime from a folder, the member's date fields from a ZIP. They are
+# only compared within one source, so a ZIP's zeroed dates need no conversion.
+type _File = tuple[str, bytes, tuple[float, ...]]
 
 
 class Duplicate(Schema):
@@ -52,6 +57,11 @@ class IngestSummary(Schema):
     failed: list[Failure]
 
 
+class SameName(Exception):
+    """Two PDFs give one student name that nothing confirms. The message is meant
+    for the user."""
+
+
 @dataclass(frozen=True)
 class _Submission:
     file: str  # path inside the folder or ZIP, with "/"
@@ -61,6 +71,7 @@ class _Submission:
     kind: SourceKind
     given: str  # the name as the submission gives it
     name: str  # the name shown: the roster's spelling when it has one
+    known: bool  # a page prints the name or the roster has it
 
 
 def ingest(
@@ -71,36 +82,18 @@ def ingest(
     A student's name is the sidebar's `Student:` line on a Classkick export, else
     the file name after its last " - ", else the file stem. With a roster CSV
     (names in the first column), a name that matches a roster name ignoring case
-    and spacing takes the roster's spelling. Of two files for one student the most
-    recently modified is used. The student key comes from the name as the submission
-    gives it, before any roster spelling, so it is the same in every run. A student
-    whose `source.pdf` is unchanged and whose files are all there is not rendered
-    again.
+    and spacing takes the roster's spelling, and so does a path that holds the
+    words of one. Of two files for one student the most recently modified is used,
+    but two files that share a name only their paths give raise `SameName` before
+    anything is written: `Ada Quill - Homework.pdf` and `Ben Ito - Homework.pdf` are
+    not one student. The student key comes from the name as the submission gives it,
+    before any roster spelling, so it is the same in every run; the roster's name is
+    used only where the path gives another. A student whose `source.pdf` is
+    unchanged and whose files are all there is not rendered again.
     """
     files, ignored, unsafe, failed = _read(source)
-    spelling: dict[str, str] = {}
-    if roster is not None:
-        with roster.open(newline="", encoding="utf-8-sig") as rows:
-            names = [_nfc(row[0]).strip() for row in csv.reader(rows) if row]
-        spelling = {fold(name): name for name in names if name}
-
-    groups: dict[str, list[_Submission]] = {}
-    for file, data, modified in files:
-        try:
-            pdf = open_pdf(data)
-            sidebars = classkick_sidebars(pdf)
-        except Exception as error:  # a hostile PDF fails its own student, not the run
-            failed.append(_failure(file, error))
-            continue
-        if len(pdf) == 0:
-            failed.append(Failure(file=file, reason="The PDF has no pages."))
-            continue
-        given = _name(file, sidebars)
-        name = spelling.get(fold(given), given)
-        kind: SourceKind = "classkick" if sidebars else "other"
-        submission = _Submission(file, data, modified, pdf, kind, given, name)
-        groups.setdefault(fold(name), []).append(submission)
-
+    spelling = _roster(roster)
+    groups = _grouped(files, spelling, failed)
     chosen: list[_Submission] = []
     duplicates: list[Duplicate] = []
     for group in groups.values():
@@ -141,17 +134,64 @@ def ingest(
     )
 
 
-def pdfs(source: Path) -> int:
+def pdfs(source: Path, roster: Path | None = None) -> int:
     """The number of PDFs in the folder or ZIP `source`, readable or not; raises as
-    `ingest` does on a path that is neither."""
+    `ingest` does on a path that is neither, and on two files with one name."""
     found, _, _, failed = _read(source)
+    _grouped(found, _roster(roster), [])
     return len(found) + len(failed)
 
 
-# A PDF's path inside the folder or ZIP (with "/"), its bytes, and when it was last
-# modified: an mtime from a folder, the member's date fields from a ZIP. They are
-# only compared within one source, so a ZIP's zeroed dates need no conversion.
-type _File = tuple[str, bytes, tuple[float, ...]]
+def _roster(path: Path | None) -> dict[str, str]:
+    """The names in a roster CSV's first column, by `fold`."""
+    if path is None:
+        return {}
+    with path.open(newline="", encoding="utf-8-sig") as rows:
+        names = [_nfc(row[0]).strip() for row in csv.reader(rows) if row]
+    return {fold(name): name for name in names if name}
+
+
+def _grouped(
+    files: list[_File], spelling: dict[str, str], failed: list[Failure]
+) -> dict[str, list[_Submission]]:
+    """The submissions of each student, by the name shown, folded; a file that
+    cannot be read is added to `failed`."""
+    groups: dict[str, list[_Submission]] = {}
+    for file, data, modified in files:
+        try:
+            pdf = open_pdf(data)
+            sidebars = classkick_sidebars(pdf)
+        except Exception as error:  # a hostile PDF fails its own student, not the run
+            failed.append(_failure(file, error))
+            continue
+        if len(pdf) == 0:
+            failed.append(Failure(file=file, reason="The PDF has no pages."))
+            continue
+        printed = next((s.student_name for s in sidebars or [] if s.student_name), None)
+        given = _nfc(printed) if printed else _named(file)
+        name = spelling.get(fold(given))
+        if name is None:
+            name = _on_roster(printed or file, spelling.values(), bool(printed))
+            if name is not None and not printed:  # what the path gave is no name
+                given = name
+        known = bool(printed) or name is not None
+        kind: SourceKind = "classkick" if sidebars else "other"
+        found = _Submission(
+            file, data, modified, pdf, kind, given, name or given, known
+        )
+        groups.setdefault(fold(found.name), []).append(found)
+    for group in groups.values():
+        unknown = [s for s in group if not s.known]
+        if len(unknown) > 1:
+            first, second = unknown[0].file, unknown[1].file
+            raise SameName(
+                f'{len(unknown)} PDFs give the student name "{unknown[0].name}", such'
+                f' as "{first}" and "{second}". If they are different students, end'
+                " each file name in the student's name, or give --roster. If they are"
+                " one student's, leave only the one to grade."
+            )
+    return groups
+
 
 MAX_MEMBER_BYTES = 200 * 2**20  # a PDF member of a ZIP, uncompressed
 
@@ -171,7 +211,12 @@ def _read(source: Path) -> tuple[list[_File], int, list[str], list[Failure]]:
     unsafe: list[str] = []
     failed: list[Failure] = []
     if source.is_dir():
+        # A workspace in the folder holds PDFs of its own: the blank, the class's.
+        lock = Workspace(source).config_lock_toml.name
+        workspaces = {p.parent for p in source.rglob(lock)}
         for path in (p for p in source.rglob("*") if p.is_file()):
+            if not workspaces.isdisjoint(path.parents):
+                continue
             name = path.relative_to(source).as_posix()
             if _is_pdf(name):
                 found.append((name, path.read_bytes(), (path.stat().st_mtime,)))
@@ -220,12 +265,36 @@ def _is_pdf(name: str) -> bool:
     return name.lower().endswith(".pdf") and not hidden
 
 
-def _name(file: str, sidebars: list[Sidebar] | None) -> str:
-    for sidebar in sidebars or []:
-        if sidebar.student_name:
-            return _nfc(sidebar.student_name)
+def _named(file: str) -> str:
+    """The student's name as the file name gives it."""
     stem = _nfc(PurePosixPath(file).stem).strip()
     return stem.rpartition(" - ")[2].strip() or stem
+
+
+def _on_roster(text: str, names: Iterable[str], whole: bool) -> str | None:
+    """The roster name of two words or more that `text`, a path or a printed name,
+    holds, its words in any order or run together (`quillada`, as Canvas names
+    files); with `whole`, `text` holds no other word. None when it holds two names
+    and neither is part of the other."""
+    there = _words(text)
+    held: dict[str, set[str]] = {}
+    for name in names:
+        words = _words(name)
+        if len(words) < 2:
+            continue
+        joined = {"".join(words[i:] + words[:i]) for i in range(len(words))}
+        if (
+            sorted(words) == sorted(there)
+            if whole
+            else {*words} <= {*there} or not joined.isdisjoint(there)
+        ):
+            held[name] = {*words}
+    longest = [n for n, words in held.items() if all(w <= words for w in held.values())]
+    return longest[0] if len(longest) == 1 else None
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", _nfc(text).casefold())
 
 
 def _nfc(text: str) -> str:

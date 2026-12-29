@@ -7,6 +7,7 @@ every chat request, and the map stage is a fake that finds no work."""
 
 import asyncio
 import functools
+import os
 import shutil
 import sqlite3
 import zipfile
@@ -472,21 +473,55 @@ def test_a_workspace_with_no_class_stops_the_command_in_one_line(
     )
 
 
-def test_two_submissions_of_one_student_are_said_in_one_line(
-    class_folder: Path,
-) -> None:
+def second_submission(class_folder: Path) -> None:
     (class_folder / "late").mkdir()
     late = class_folder / "late" / "Ann Example.pdf"
     shutil.copyfile(class_folder / "HW 1 - Ann Example.pdf", late)
+    os.utime(late, (2_000_000_000, 2_000_000_000))
 
-    result = runner.invoke(app, ["grade", "subs", "--workspace", "ws"])
+
+@pytest.mark.parametrize("dry_run", [[], ["--dry-run"]], ids=["grade", "dry run"])
+def test_two_submissions_of_one_student_are_said_before_anything_is_sent(
+    class_folder: Path, dry_run: list[str]
+) -> None:
+    second_submission(class_folder)
+    Path("roster.csv").write_text("Ann Example\nBen Example\n")
+    command = ["grade", "subs", "--workspace", "ws", "--roster", "roster.csv"]
+
+    result = runner.invoke(app, [*command, *dry_run])
 
     assert result.exit_code == 0  # said, and not a failure: the newest is graded
-    assert said(result)[-2] == (
-        f"Students with more than one PDF: 1. The newest of each was graded, and"
-        f" {WS.ingest_summary_json} names the others; remove those not meant to be"
-        " graded."
+    assert said(result)[0] == (
+        "Ann Example has more than one PDF. The newest is graded: late/Ann"
+        " Example.pdf. Not graded: HW 1 - Ann Example.pdf."
     )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["grade", "subs", "--workspace", "ws"],
+        ["grade", "subs", "--workspace", "ws", "--dry-run"],
+        ["run", str(FIXTURES / "blank.pdf"), "subs", "--workspace", "new"],
+        ["run", str(FIXTURES / "blank.pdf"), "subs", "--dry-run"],
+    ],
+    ids=["grade", "grade, dry run", "run", "run, dry run"],
+)
+def test_two_files_that_may_be_two_students_stop_the_command_in_one_line(
+    class_folder: Path, command: list[str]
+) -> None:
+    second_submission(class_folder)
+
+    result = runner.invoke(app, command)
+
+    assert_one_line(
+        result,
+        '2 PDFs give the student name "Ann Example", such as "HW 1 - Ann Example.pdf"'
+        ' and "late/Ann Example.pdf". If they are different students, end each file'
+        " name in the student's name, or give --roster. If they are one student's,"
+        " leave only the one to grade.",
+    )
+    assert not Path("new").exists() and not WS.students_dir.exists()
 
 
 READ_ONLY = (

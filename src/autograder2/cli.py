@@ -45,7 +45,7 @@ from autograder2.config import (
 )
 from autograder2.eval.eval import GoldError, evaluate, markdown, table
 from autograder2.grade.audit import MAX_CASES
-from autograder2.grade.ingest import IngestSummary, ingest, pdfs
+from autograder2.grade.ingest import IngestSummary, SameName, ingest, pdfs
 from autograder2.grade.read import problem_of
 from autograder2.grade.second import vendor_problem
 from autograder2.grade.second_grade import PROFILES
@@ -362,7 +362,9 @@ def run(
         return
     _paid(ws, report=True)
     try:  # before a key is paid for
-        given = pdfs(submissions)
+        given = pdfs(submissions, roster)
+    except SameName as error:
+        _fail(str(error))
     except (OSError, ValueError, zipfile.BadZipFile) as error:
         _unreadable(submissions, error)
     if not given:
@@ -1015,13 +1017,6 @@ def _grade(
             f" {ws.run_report_md} lists them.",
             err=True,
         )
-    if summary.duplicates:
-        typer.echo(
-            f"Students with more than one PDF: {len(summary.duplicates)}. The newest"
-            f" of each was graded, and {ws.ingest_summary_json} names the others;"
-            " remove those not meant to be graded.",
-            err=True,
-        )
     if failed or summary.failed:  # a student's other PDFs are only said
         raise typer.Exit(code=1)
 
@@ -1159,9 +1154,12 @@ def _rebuilt(ws: Workspace, key: Key, summary: IngestSummary) -> list[Flag]:
 
 def _ingest(ws: Workspace, submissions: Path, roster: Path | None) -> IngestSummary:
     """Ingest `submissions` and store the summary, whose students every later step
-    takes. No student at all is a failure."""
+    takes. No student at all is a failure, and so are two files with one name that
+    may be two students'."""
     try:
         summary = ingest(submissions, ws, roster)
+    except SameName as error:
+        _fail(str(error))
     except (OSError, ValueError, zipfile.BadZipFile) as error:
         _unreadable(submissions, error)
     if not summary.students:  # the stored class stays as it was
@@ -1171,6 +1169,12 @@ def _ingest(ws: Workspace, submissions: Path, roster: Path | None) -> IngestSumm
                 " not be read."
             )
         _no_pdf(submissions)
+    for each in summary.duplicates:
+        typer.echo(
+            f"{each.student_name} has more than one PDF. The newest is graded:"
+            f" {each.used}. Not graded: {', '.join(each.dropped)}.",
+            err=True,
+        )
     write_model(ws.ingest_summary_json, summary)
     return summary
 

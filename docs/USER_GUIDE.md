@@ -77,7 +77,7 @@ Once a class is graded, edit the key in this order: edit `key.yaml`, run `autogr
 autograder2 grade submissions --workspace practice-set-3.autograder2
 ```
 
-SUBMISSIONS is a folder (its subfolders too) or a ZIP of PDFs, one per student. Files that are not PDFs are ignored. A student's name is the "Student:" line of a Classkick export, else the part of the file name after its last " - ", else the whole file name. A ZIP holds the class's PDFs only. With `--roster FILE.csv` (names in its first column, and no header row: a header is read as a name and listed as missing), a name that matches a roster name, ignoring capitals and spaces, takes the roster's spelling. The run report's section "Roster and files left out" lists the roster names with no PDF, the students whose names are not on the roster, and the files left out, and `grade` prints how many of each. If a student has two PDFs, the newer one is graded. SUBMISSIONS is always the whole class: grading a folder of late work alone makes the class those students only. Each student gets a student key, a folder name made of the name and six letters and digits, such as `Avery_Example-63834b`; it stays the same from run to run.
+SUBMISSIONS is a folder (its subfolders too) or a ZIP of PDFs, one per student. Files that are not PDFs are ignored. A student's name is the "Student:" line of a Classkick export, else the part of the file name after its last " - ", else the whole file name. A ZIP holds the class's PDFs only. With `--roster FILE.csv` (names in its first column, and no header row: a header is read as a name and listed as missing), a name that matches a roster name, ignoring capitals and spaces, takes the roster's spelling. The run report's section "Roster and files left out" lists the roster names with no PDF, the students whose names are not on the roster, and the files left out, and `grade` prints how many of each. The roster also finds a student in a file name or folder name of another form: `Avery Example/scan.pdf`, `Avery Example - Homework 3.pdf` or `exampleavery_1234_hw.pdf` is the roster's "Avery Example" or "Example, Avery". Without a roster, two PDFs whose paths give the same name, such as `Avery Example - Homework 3.pdf` and `Blake Example - Homework 3.pdf`, stop the command before anything is sent, because they may be two students. If a student whose name is on the pages or on the roster has two PDFs, the newer one is graded, and `grade` and its dry run name both. Keep the blank PDF out of SUBMISSIONS: it would be graded as a student. The files of a workspace inside SUBMISSIONS are left out. SUBMISSIONS is always the whole class: grading a folder of late work alone makes the class those students only. Each student gets a student key, a folder name made of the name and six letters and digits, such as `Avery_Example-63834b`; it stays the same from run to run.
 
 What grading does, in order, with the name each stage has on the progress bars and in the dry run's estimate:
 
@@ -306,9 +306,13 @@ The folder or ZIP holds no file ending in .pdf.
 
 A student's PDF is encrypted or damaged. The run report names it; `ingest_summary.json` says why. Get the student a new PDF.
 
-> Students with more than one PDF: 1. The newest of each was graded, and practice-set-3.autograder2/ingest_summary.json names the others; remove those not meant to be graded.
+> Avery Example has more than one PDF. The newest is graded: late/Avery Example.pdf. Not graded: Avery Example.pdf.
 
-Remove the PDFs that should not be graded, and run the same command again.
+If the wrong one was graded, remove it and run the same command again.
+
+> 3 PDFs give the student name "scan", such as "Avery Example/scan.pdf" and "Blake Example/scan.pdf". If they are different students, end each file name in the student's name, or give --roster. If they are one student's, leave only the one to grade.
+
+Nothing was sent. Rename the files, for example to `Homework 3 - Avery Example.pdf`, or make a CSV file with the class's names in its first column and give it with `--roster`.
 
 > practice-set-3.autograder2 holds no prepared key. Run `autograder2 prepare BLANK.pdf --workspace practice-set-3.autograder2` first.
 

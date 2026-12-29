@@ -1,5 +1,6 @@
 """Ingest of a folder or ZIP of submissions (src/autograder2/grade/ingest.py)."""
 
+import io
 import os
 import shutil
 import struct
@@ -17,7 +18,7 @@ from PIL import Image, ImageChops
 from reportlab.pdfgen.canvas import Canvas
 
 from autograder2.grade import ingest as ingest_module
-from autograder2.grade.ingest import IngestSummary, ingest
+from autograder2.grade.ingest import IngestSummary, SameName, ingest
 from autograder2.schemas.submission import IngestRecord
 from autograder2.workspace import Workspace, read_model
 from tests.fixture_truth import SUBMISSIONS, truth_of
@@ -234,10 +235,13 @@ def test_a_zip_and_a_folder_with_subfolders_give_identical_results(
         stamp = 2_000_000_000 if name.startswith("c/") else 1_500_000_000
         os.utime(source / name, (stamp, stamp))
     archive = zip_of(source, tmp_path / "submissions.zip")
+    roster = tmp_path / "roster.csv"
+    roster.write_text("Pat\nQuinn\n")
 
-    from_folder = ingest(source, Workspace(tmp_path / "folder.autograder2"))
+    from_folder = ingest(source, Workspace(tmp_path / "folder.autograder2"), roster)
 
-    assert ingest(archive, Workspace(tmp_path / "zip.autograder2")) == from_folder
+    from_zip = ingest(archive, Workspace(tmp_path / "zip.autograder2"), roster)
+    assert from_zip == from_folder
     assert [d.used for d in from_folder.duplicates] == [
         "c/Title - Quinn.pdf",
         "c/Title - Pat.pdf",
@@ -414,6 +418,147 @@ def test_of_two_files_for_one_student_the_newer_is_used(tmp_path: Path) -> None:
     assert (record.student_name, record.source_kind) == (name, "other")
     [duplicate] = summary.duplicates
     assert (duplicate.used, duplicate.dropped) == (renamed, [CLASSKICK[0].name])
+
+
+def tiny() -> bytes:
+    """A PDF of one small page, for tests of names, which read no page."""
+    data = io.BytesIO()
+    canvas = Canvas(data, pagesize=(72, 72))
+    canvas.drawString(9, 9, "x")
+    canvas.save()
+    return data.getvalue()
+
+
+def roster_of(root: Path, *names: str) -> Path:
+    path = root / "roster.csv"
+    path.write_text("".join(f'"{name}"\n' for name in names))
+    return path
+
+
+@pytest.mark.parametrize(
+    ("files", "name"),
+    [
+        (["Ada Quill - Homework 3.pdf", "Ben Ito - Homework 3.pdf"], "Homework 3"),
+        (["Ada Quill/scan.pdf", "Ben Ito/Scan.pdf"], "Scan"),
+        (["HW 3 - Ada Quill.pdf", "late/HW 3 - Ada Quill.pdf"], "Ada Quill"),
+    ],
+    ids=["the title last", "a folder each", "perhaps one student"],
+)
+def test_two_files_that_give_one_name_no_page_or_roster_confirms_stop_the_ingest(
+    tmp_path: Path, files: list[str], name: str
+) -> None:
+    source = folder(tmp_path, dict.fromkeys(files, tiny()))
+    workspace = Workspace(tmp_path / "ws")
+
+    with pytest.raises(SameName) as raised:
+        ingest(source, workspace, roster_of(tmp_path, "Cy Doe"))
+
+    message = str(raised.value)
+    assert name in message and all(file in message for file in files)
+    assert not workspace.root.exists()  # nothing is written
+
+
+MOODLE = "_500_assignsubmission_file_/Homework 3.pdf"
+
+
+@pytest.mark.parametrize(
+    ("file", "names", "found"),
+    [
+        ("Ada Quill - Homework 3.pdf", ["Ada Quill"], "Ada Quill"),
+        ("Ada Quill/scan.pdf", ["Ada Quill"], "Ada Quill"),
+        (f"Ada Quill{MOODLE}", ["Quill, Ada"], "Quill, Ada"),
+        ("quillada_1000_67890_Homework 3.pdf", ["Ada Quill"], "Ada Quill"),
+        ("leemaryann_1_2_hw.pdf", ["Mary Ann Lee"], "Mary Ann Lee"),
+        ("HW 3 - Quill, Ada (1).pdf", ["Ada Quill"], "Ada Quill"),
+        ("Ann Lee Park/hw.pdf", ["Ann Lee", "Ann Lee Park"], "Ann Lee Park"),
+        # Not known to be one of them, so the file name's own reading stays.
+        ("Ann Lee and Bo Ray/hw.pdf", ["Ann Lee", "Bo Ray"], "hw"),
+        ("Ann Lee and Bo Ray Ito/hw.pdf", ["Ann Lee", "Bo Ray Ito"], "hw"),
+        ("Homework 3/Annie Lee.pdf", ["Ann Lee"], "Annie Lee"),
+        ("Homework 3/Ada.pdf", ["3", "Homework"], "Ada"),
+    ],
+    ids=[
+        "the title last",
+        "a folder each",
+        "Moodle",
+        "Canvas",
+        "Canvas, two given names",
+        "last name first",
+        "the longer of two",
+        "two students",
+        "two students, one longer",
+        "part of a word",
+        "a roster name of one word",
+    ],
+)
+def test_a_roster_name_is_found_by_its_words_anywhere_in_the_path(
+    tmp_path: Path, file: str, names: list[str], found: str
+) -> None:
+    source = folder(tmp_path, {file: tiny()})
+
+    summary = ingest(source, Workspace(tmp_path / "ws"), roster_of(tmp_path, *names))
+
+    assert [r.student_name for r in summary.students] == [found]
+    assert summary.not_on_roster == ([] if found in names else [found])
+
+
+def test_a_class_of_files_named_alike_is_told_apart_by_its_roster(
+    tmp_path: Path,
+) -> None:
+    files = [f"{name}{MOODLE}" for name in ("Ada Quill", "Ben Ito", "Cy Doe")]
+    source = folder(tmp_path, dict.fromkeys(files, tiny()))
+    names = ["Doe, Cy", "Ito, Ben", "Quill, Ada"]
+
+    summary = ingest(source, Workspace(tmp_path / "ws"), roster_of(tmp_path, *names))
+
+    assert sorted(r.student_name for r in summary.students) == names
+    assert len({r.student_key for r in summary.students}) == 3
+    assert summary.failed == [] and summary.duplicates == []
+
+
+def test_a_name_on_the_page_takes_the_roster_s_order_and_keeps_its_key(
+    tmp_path: Path,
+) -> None:
+    pdf = CLASSKICK[0]
+    first, _, last = truth_of(pdf).student_name.partition(" ")
+    source = folder(tmp_path, {pdf.name: pdf})
+    workspace = Workspace(tmp_path / "ws")
+    [before] = ingest(source, workspace).students
+
+    summary = ingest(source, workspace, roster_of(tmp_path, f"{last}, {first}"))
+
+    [record] = summary.students
+    assert record.student_name == f"{last}, {first}"
+    assert record.student_key == before.student_key
+
+
+def test_a_name_on_the_page_is_not_taken_for_a_shorter_one_on_the_roster(
+    tmp_path: Path,
+) -> None:
+    pdf = CLASSKICK[0]
+    name = truth_of(pdf).student_name
+    source = folder(tmp_path, {f"Ann Lee/{pdf.name}": pdf})
+
+    summary = ingest(source, Workspace(tmp_path / "ws"), roster_of(tmp_path, "Ann Lee"))
+
+    assert [r.student_name for r in summary.students] == [name]
+    assert summary.not_on_roster == [name]
+
+
+def test_the_files_of_a_workspace_inside_the_folder_are_no_submissions(
+    tmp_path: Path,
+) -> None:
+    source = folder(tmp_path, {OTHER.name: OTHER})
+    workspace = Workspace(source / "hw.autograder2")
+    workspace.blank_pdf.parent.mkdir(parents=True)
+    shutil.copyfile(OTHER, workspace.blank_pdf)
+    workspace.config_lock_toml.write_text("")
+
+    first = ingest(source, workspace)
+
+    assert [r.student_name for r in first.students] == [truth_of(OTHER).student_name]
+    assert first.ignored_files == 0
+    assert ingest(source, workspace) == first  # with a stored source.pdf in it now
 
 
 def test_a_roster_fixes_spellings_and_reports_both_kinds_of_mismatch(
