@@ -785,7 +785,9 @@ def graded_class(root: Path, monkeypatch: pytest.MonkeyPatch, size: int) -> Grad
 def assert_readable(small: Graded, large: Graded) -> None:
     """Nothing said or reported grows with the class but its counts."""
     assert len(large.said) == len(small.said)
-    assert len(large.report) == len(small.report)
+    # The report has a line for each kind of flag raised, and a small class can have
+    # one more: too few students to compare a page with.
+    assert len(large.report) <= len(small.report)
 
 
 def test_a_class_of_5_is_graded_with_each_request_asked_once(
