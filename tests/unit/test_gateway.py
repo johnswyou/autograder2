@@ -693,6 +693,31 @@ def test_a_name_of_the_class_is_posted_as_one_token(
     ]
 
 
+@pytest.mark.parametrize(
+    ("name", "sent", "posted"),
+    [
+        ("Quill, Ada", "by Ada Quill", "by [name]"),
+        ("Quill, Ada", "by Quill, Ada", "by [name]"),
+        ("Quill , Ada Mae", "Ada Mae Quill", "[name]"),
+        ("Núñez Peña, José", "by Núñez Peña,  José", "by [name]"),
+        ("Núñez Peña, José", "by José Núñez Peña", "by [name]"),
+        ("Quill,", "a Quill, please", "a Quill, please"),  # one word is no name
+        # Initials alone are also the letters of a formula.
+        ("M G", "F = m g sin(x)", "F = m g sin(x)"),
+        ("M. G.", "F = m. g.", "F = m. g."),
+        ("M Quill", "by m quill", "by [name]"),
+    ],
+)
+def test_a_name_as_a_roster_writes_it_is_replaced_and_bare_initials_are_not(
+    tmp_path: Path, name: str, sent: str, posted: str
+) -> None:
+    server = Server('{"letter": "B"}')
+
+    run(tmp_path / "cache.sqlite", server, ask(items=(sent,)), names=[name])
+
+    assert server.requests[0]["messages"][1]["content"][-1]["text"] == posted
+
+
 def test_every_text_posted_has_the_names_replaced_the_repair_turn_too(
     tmp_path: Path,
 ) -> None:

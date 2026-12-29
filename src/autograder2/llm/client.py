@@ -499,23 +499,28 @@ _SPACE = r"(?:\s|\\[ntr])"
 
 def _names_pattern(names: Iterable[str]) -> re.Pattern[str] | None:
     """Each of `names` of two or more words, in its own order or its last word first
-    and a comma, in any letter case, never inside a longer word; `None` for none.
-    A single word is too often an ordinary word or a unit."""
+    and a comma, in any letter case, never inside a longer word; `None` for none. A
+    name given last name first ("Quill, Ada") is taken in both orders too. A single
+    word is too often an ordinary word or a unit, and so are initials alone: "M G"
+    is also the m g of a formula."""
     forms: set[str] = set()
-    for name in names:
+    gap = _SPACE + "+"
+
+    def written(words: Sequence[str]) -> str:
         # Each word as written, or as `json.dumps` escapes it in a text part.
-        words = [
-            "(?:"
-            + "|".join(dict.fromkeys(map(re.escape, (w, json.dumps(w)[1:-1]))))
-            + ")"
-            for w in name.split()
-        ]
-        if len(words) > 1:
-            gap = _SPACE + "+"
-            forms |= {
-                gap.join(words),
-                words[-1] + "," + _SPACE + "*" + gap.join(words[:-1]),
-            }
+        either = (
+            dict.fromkeys(map(re.escape, (w, json.dumps(w)[1:-1]))) for w in words
+        )
+        return gap.join(f"(?:{'|'.join(e)})" for e in either)
+
+    for given in names:
+        last, _, first = (part.split() for part in given.partition(","))
+        words = [*first, *last]
+        if len(words) < 2 or all(len(w.strip(".")) < 2 for w in words):
+            continue
+        forms.add(written(words))
+        for cut in {len(first), len(words) - 1} - {0}:
+            forms.add(f"{written(words[cut:])},{_SPACE}*{written(words[:cut])}")
     if not forms:
         return None
     # Longest first, so that "Ann Lee Ng" is tried before "Ann Lee".
