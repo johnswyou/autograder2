@@ -106,7 +106,7 @@ The leftover-work check is code that flags dense writing no answer claims. The g
 
 ## Where students' work goes
 
-Each student's pages are sent through OpenRouter to the AI models, and only to services that keep nothing of what they are sent; this is checked before the first page goes. Everything else stays in the workspace folder on your computer. The guide's section "Privacy" says what is sent and what is not.
+Each student's pages are sent through OpenRouter to the AI models. By default autograder2 does not check what the services that run those models do with the pages, and some may keep them. With `strict_privacy = true` it sends pages only to services that keep nothing, and checks this before the first page goes. Everything else stays in the workspace folder on your computer. The guide's section "Privacy" says what is sent and what is not.
 
 ## More
 

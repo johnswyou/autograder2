@@ -389,7 +389,9 @@ What is sent to the models, through OpenRouter:
 
 The workspace folder's name is sent with every request, as a label for the session: do not put a person's name in it. What is not sent: the PDFs themselves, the file names, the roster, and anything else in the workspace that is not part of a request. In text sent to a model, each student's whole name of two or more words is replaced by `[name]`: the name as the tool knows it, from the "Student:" line of a slide export or the file name, or the roster's spelling. It is found in its own order or last name first with a comma, in any capitals, whichever of the two ways the roster writes it. A name of initials alone, such as "M G", is not replaced: the same letters stand in formulas. A file named without " - " can give a one-word name, which is not replaced: give a roster, or name the files "... - First Last.pdf".
 
-`strict_privacy`, on by default, sends every request only to services that keep nothing: no data retention, no "Safety Retention", no use of the data. `autograder2 models check` says, for each role, whether its model has such a service. `autograder2 models check --workspace DIR` prints the same table, then a line for each model pinned in that workspace that has a problem; no such line means none. Before the first student page is sent, the tool checks again that the services pinned for the assignment still keep nothing, and sends nothing if it cannot confirm it. With `strict_privacy = false` this is not checked, and the run report says so for good.
+By default autograder2 does not check what the services that run the models do with what they are sent: some may keep a student's pages, or use them under their own terms. `grade` says so on the terminal, and the run report says so for good. The privacy settings of your OpenRouter account still apply.
+
+`strict_privacy = true` sends every request only to services that keep nothing: no data retention, no "Safety Retention", no use of the data. The default `mapper` has no such service, so set another with it, such as `mapper = "~anthropic/claude-haiku-latest"`; otherwise `prepare` refuses to run. `autograder2 models check` says, for each role, whether its model has such a service. `autograder2 models check --workspace DIR` prints the same table, then a line for each model pinned in that workspace that has a problem; no such line means none. Before the first student page is sent, the tool checks again that the services pinned for the assignment still keep nothing, and sends nothing if it cannot confirm it.
 
 `mask_names`, off by default, blanks each student's name in the images sent after the map: the mapper is asked where names are on each page, and sees each page before it is blanked. Once on for a workspace, it stays on for it, and a grade run with the setting off says so in one line. Both settings are read from `autograder2.toml` in the folder you run autograder2 from.
 
@@ -402,14 +404,14 @@ Settings live in `autograder2.toml`, in the folder you run autograder2 from. Eve
 ```toml
 profile = "balanced"
 image_budget = 1536
-strict_privacy = true
+strict_privacy = false
 mask_names = false
 
 [models]
 parser  = "~anthropic/claude-sonnet-latest"
 solver  = "~anthropic/claude-opus-latest"
 checker = "~openai/gpt-sol-latest"
-mapper  = "~anthropic/claude-haiku-latest"
+mapper  = "meta/muse-ember-1.1"
 reader  = "~anthropic/claude-sonnet-latest"
 grader  = "~anthropic/claude-sonnet-latest"
 second  = "~openai/gpt-sol-latest"

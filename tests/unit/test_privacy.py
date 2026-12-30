@@ -311,8 +311,8 @@ def run_class(root: Path, masked: bool) -> tuple[OpenRouter, Workspace]:
             "autograder2.orchestrator.recheck_providers",
             functools.partial(recheck_providers, transport=transport),
         )
-        if masked:
-            Path("autograder2.toml").write_text("mask_names = true\n")
+        settings = f"strict_privacy = true\nmask_names = {str(masked).lower()}\n"
+        Path("autograder2.toml").write_text(settings)
         (root / "blank.pdf").write_bytes((QUIZ / "blank.pdf").read_bytes())
         (root / "subs").mkdir()
         for pdf in QUIZ_SUBMISSIONS:
@@ -562,7 +562,7 @@ def test_names_stay_masked_in_a_workspace_once_a_grade_run_masked_them(
             "autograder2.orchestrator.recheck_providers",
             functools.partial(recheck_providers, transport=transport),
         )
-        Path("autograder2.toml").unlink()  # mask_names off
+        Path("autograder2.toml").write_text("strict_privacy = true\n")  # mask off
 
         result = CliRunner().invoke(app, ["grade", "subs", "--workspace", "ws"])
 

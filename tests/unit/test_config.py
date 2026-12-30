@@ -28,7 +28,7 @@ def test_defaults_load_with_no_file(
         "parser": "~anthropic/claude-sonnet-latest",
         "solver": "~anthropic/claude-opus-latest",
         "checker": "~openai/gpt-sol-latest",
-        "mapper": "~anthropic/claude-haiku-latest",
+        "mapper": "meta/muse-ember-1.1",
         "reader": "~anthropic/claude-sonnet-latest",
         "grader": "~anthropic/claude-sonnet-latest",
         "second": "~openai/gpt-sol-latest",
@@ -36,7 +36,7 @@ def test_defaults_load_with_no_file(
     }
     assert config.profile == "balanced"
     assert config.image_budget == 1536
-    assert config.strict_privacy is True
+    assert config.strict_privacy is False
     assert config.mask_names is False
 
 

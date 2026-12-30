@@ -428,8 +428,8 @@ CATALOG = Catalog(
 
 
 def configure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reader: str) -> None:
-    """An autograder2.toml with every role on vendor/vision-1 but the reader, and
-    OpenRouter listing CATALOG."""
+    """An autograder2.toml with strict privacy on and every role on vendor/vision-1
+    but the reader, and OpenRouter listing CATALOG."""
 
     async def fetch_catalog(api_key: str) -> Catalog:
         return CATALOG
@@ -439,7 +439,7 @@ def configure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reader: str) -> N
     monkeypatch.setattr("autograder2.cli.fetch_catalog", fetch_catalog)
     roles = dict.fromkeys(Models.model_fields, "vendor/vision-1") | {"reader": reader}
     toml = "".join(f'{role} = "{name}"\n' for role, name in roles.items())
-    Path("autograder2.toml").write_text("[models]\n" + toml)
+    Path("autograder2.toml").write_text("strict_privacy = true\n[models]\n" + toml)
 
 
 @pytest.mark.parametrize(

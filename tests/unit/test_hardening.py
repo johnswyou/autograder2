@@ -787,6 +787,7 @@ def test_a_lock_pinned_without_strict_privacy_is_refused_in_one_line_once_it_is_
         r: m.model_copy(update={"providers": frozenset()}) for r, m in models.items()
     }
     write_lock(WS.config_lock_toml, Lock(profile="balanced", models=relaxed))
+    Path("autograder2.toml").write_text("strict_privacy = true\n")
     args = {
         "prepare": ["prepare", str(FIXTURES / "blank.pdf")],
         "key": ["key", "verify"],

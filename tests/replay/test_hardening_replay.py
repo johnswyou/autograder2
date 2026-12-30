@@ -526,8 +526,9 @@ def test_damaged_files_are_each_named_in_one_line_and_grade_makes_them_again(
         assert log[0].endswith(" damaged (not JSON)") and log[1:] == [
             str(path) for path in sorted(damaged)
         ], name
-        # Before it, only regrade's progress: a line a stage.
-        assert all(re.search(r" \d+/\d+ \$", line) for line in said[:-1])
+        # Before it, only regrade's: that privacy is off, and progress, a line a stage.
+        progress = r" \d+/\d+ \$|^strict_privacy is off"
+        assert all(re.search(progress, line) for line in said[:-1])
 
     healthy = Provider(CHAIN)
     healthy.install(monkeypatch)

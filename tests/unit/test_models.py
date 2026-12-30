@@ -310,7 +310,7 @@ def test_a_response_from_another_slug_than_the_pinned_one_raises(
 
 def config_with(**roles: str) -> Config:
     names = dict.fromkeys(Models.model_fields, "~vendor/vision-latest")
-    return Config(models=Models(**names | roles))
+    return Config(models=Models(**names | roles), strict_privacy=True)
 
 
 def test_pin_writes_a_lock_that_is_then_read_back_as_it_is(tmp_path: Path) -> None:

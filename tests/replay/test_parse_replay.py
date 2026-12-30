@@ -114,9 +114,8 @@ def recorded(db_path: Path, api_key: str, **options: Any) -> Gateway:
         CallCache(connection).load(
             Path(__file__).parents[1] / "recordings" / "parse_blank.jsonl"
         )
-    return Gateway(
-        db_path, api_key, offline=True, transport=httpx.MockTransport(refuse)
-    )
+    transport = httpx.MockTransport(refuse)
+    return Gateway(db_path, api_key, offline=True, transport=transport, **options)
 
 
 def refuse(*args: object, **kwargs: object) -> NoReturn:
@@ -153,7 +152,8 @@ def test_prepare_writes_the_key_files_and_a_second_run_calls_no_model(
     assert workspace.blank_pdf.read_bytes() == Path("blank.pdf").read_bytes()
     assert all(workspace.key_page(n).exists() for n in (1, 2, 3, 4))
     assert not workspace.key_page(5).exists()
-    assert read_lock(workspace.config_lock_toml).models["parser"] == PARSER
+    unrestricted = PARSER.model_copy(update={"providers": frozenset()})
+    assert read_lock(workspace.config_lock_toml).models["parser"] == unrestricted
     spec = read_model(workspace.spec_json, Spec)
     assert_matches_the_truth(spec)
     assert "Pages: 4\nProblems: 5\nParts: 9\n" in result.output

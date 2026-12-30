@@ -28,7 +28,7 @@ class Models(BaseModel):
     parser: str = "~anthropic/claude-sonnet-latest"
     solver: str = "~anthropic/claude-opus-latest"
     checker: str = "~openai/gpt-sol-latest"
-    mapper: str = "~anthropic/claude-haiku-latest"
+    mapper: str = "meta/muse-ember-1.1"  # its family has no ~latest alias
     reader: str = "~anthropic/claude-sonnet-latest"
     grader: str = "~anthropic/claude-sonnet-latest"
     second: str = "~openai/gpt-sol-latest"
@@ -43,9 +43,9 @@ class Config(BaseModel):
     image_budget: int = Field(default=1536, ge=256, le=4096)
     """Longest image edge, in pixels, sent to a model: bounded, so that a typing
     mistake makes neither a 900 MB image nor one too small to crop."""
-    strict_privacy: bool = True
+    strict_privacy: bool = False
     """Route only to endpoints that retain nothing: zero data retention, no Safety
-    Retention, no data collection."""
+    Retention, no data collection. The default mapper has no such endpoint."""
     mask_names: bool = False
     """Ask the mapper where a student's name is on each page, and blank it in every
     image of the page sent after the map."""

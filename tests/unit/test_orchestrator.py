@@ -202,8 +202,10 @@ def prepared(root: Path, lock: Lock) -> Workspace:
 @pytest.fixture
 def router(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> OpenRouter:
     """In `tmp_path`: a prepared `ws`, a folder `subs` of one-page PDFs for NAMES,
-    an API key, and OpenRouter replaced for the gateway and the privacy check."""
+    strict privacy on, an API key, and OpenRouter replaced for the gateway and the
+    privacy check."""
     monkeypatch.chdir(tmp_path)
+    Path("autograder2.toml").write_text("strict_privacy = true\n")
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     prepared(tmp_path, Lock(profile="balanced", models=ROLES))
     Path("subs").mkdir()
@@ -1059,7 +1061,7 @@ def test_strict_privacy_switched_off_is_said_and_recorded(
 ) -> None:
     monkeypatch.setattr("autograder2.orchestrator.map_student", unanswered_map())
     if not strict:
-        Path("autograder2.toml").write_text("strict_privacy = false\n")
+        Path("autograder2.toml").unlink()  # the default
 
     result = grade()
 
@@ -1077,9 +1079,9 @@ def test_strict_privacy_once_off_stays_recorded(
     router: OpenRouter, monkeypatch: pytest.MonkeyPatch, gate_passes: bool
 ) -> None:
     monkeypatch.setattr("autograder2.orchestrator.map_student", unanswered_map())
-    Path("autograder2.toml").write_text("strict_privacy = false\n")
+    on = Path("autograder2.toml").rename("on.toml")
     assert grade().exit_code == 0
-    Path("autograder2.toml").unlink()  # strict privacy on again
+    on.rename("autograder2.toml")
     lock = WS.config_lock_toml.read_bytes()
     if not gate_passes:
         router.zdr = lambda _: httpx.Response(500, json={"error": {"message": "down"}})
